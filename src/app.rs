@@ -5305,14 +5305,29 @@ fn paint_progress_bar(ui: &mut egui::Ui, frac: f32, height: f32, fill_color: Col
         .rect_filled(fill_rect, Rounding::same((height - 2.0).max(2.0) * 0.5), fill_color);
 }
 
-fn open_folder_in_file_manager(path: &Path) {
-    let raw = path.to_string_lossy();
-    let clean = raw.strip_prefix(r"\\?\").unwrap_or(&raw).to_string();
+#[cfg(target_os = "windows")]
+fn normalize_windows_explorer_path(path: &Path) -> String {
+    let abs = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let raw = abs.to_string_lossy();
+    let stripped = if let Some(unc) = raw.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{}", unc)
+    } else {
+        raw.strip_prefix(r"\\?\").unwrap_or(&raw).to_string()
+    };
+    stripped.replace('/', "\\")
+}
 
+fn open_folder_in_file_manager(path: &Path) {
     #[cfg(target_os = "windows")]
     {
+        let clean = normalize_windows_explorer_path(path);
         let _ = std::process::Command::new("explorer").arg(&clean).spawn();
     }
+    #[cfg(not(target_os = "windows"))]
+    let clean = {
+        let raw = path.to_string_lossy();
+        raw.strip_prefix(r"\\?\").unwrap_or(&raw).to_string()
+    };
     #[cfg(target_os = "macos")]
     {
         let _ = std::process::Command::new("open").arg(&clean).spawn();
@@ -5324,15 +5339,30 @@ fn open_folder_in_file_manager(path: &Path) {
 }
 
 fn reveal_in_file_manager(path: &Path) {
-    let raw = path.to_string_lossy();
-    let clean = raw.strip_prefix(r"\\?\").unwrap_or(&raw).to_string();
-
     #[cfg(target_os = "windows")]
     {
+        use std::os::windows::process::CommandExt;
+        let abs = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        if !abs.exists() {
+            if let Some(parent) = abs.parent() {
+                if parent.exists() {
+                    open_folder_in_file_manager(parent);
+                    return;
+                }
+            }
+        }
+        let clean = normalize_windows_explorer_path(&abs);
+        // Pass `/select,"<path>"` unquoted around `/select,` so explorer.exe parses paths with spaces
+        // instead of falling back to Documents.
         let _ = std::process::Command::new("explorer")
-            .arg(format!("/select,{}", clean))
+            .raw_arg(format!("/select,\"{}\"", clean))
             .spawn();
     }
+    #[cfg(not(target_os = "windows"))]
+    let clean = {
+        let raw = path.to_string_lossy();
+        raw.strip_prefix(r"\\?\").unwrap_or(&raw).to_string()
+    };
     #[cfg(target_os = "macos")]
     {
         let _ = std::process::Command::new("open")
