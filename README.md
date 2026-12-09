@@ -1,37 +1,129 @@
-<img width="1672" height="500" alt="ADMaster" src="assets/banner.png" />
+<img width="1672" height="500" alt="ADMaster banner showing interlocking blue and yellow audio waves on a dark background" src="assets/banner.png" />
 
-# ADMaster -- Pure-Rust Audio Description Synchronization & Mastering Studio
+# ADMaster
 
-**ADMaster** (`v3.0.2`) is a high-performance, low-memory pure-Rust GPU-accelerated desktop studio (`admaster`) and standalone command-line interface (`admaster-cli`) for synchronizing, time-warping, downmixing, loudness-normalizing, and multiplexing Audio Description (AD) and secondary audio tracks for movies and television series.
+**ADMaster** (`v3.0.3`) is a free desktop app for Windows, macOS, and Linux that lines up Audio Description (AD) tracks with your movie files and optionally combines them into one ready-to-play MKV video.
 
-It combines **100-anchor 3-band narration-suppressed SIMD FFT cross-correlation** with a native Rust implementation of the **[ADSync](https://github.com/JohnnyTheCoder1/ADSync)** non-linear alignment architecture (STFT acoustic landmark constellation PAL speed probing, second-order Viterbi candidate lattice dynamic programming, monotone Fritsch-Carlson PCHIP cubic spline warping, micro-blip spur filtering, and silence-nudged cut boundary refinement), plus a **streaming 30-second Catmull-Rom cubic warp renderer** and **windowed Master Audio gap splicer** that keep peak memory usage under **55 MB RAM** even on 3.5-hour feature films.
+Audio Description tracks often start a few seconds early or late, play at a slightly different speed (such as European PAL television speed versus standard film speed), or come from a slightly different edition of a movie with extra or shortened scenes. ADMaster listens to the background music and sound effects in both files, lines them up automatically, smoothly fills in any missing scenes from the movie's own soundtrack, and saves clean audio files or a finished MKV movie.
+
+## Three Ways to Use ADMaster
+
+You can switch between three built-in modes at any time from the top bar or by pressing `Ctrl+Alt+B`.
+
+### Studio Mode
+
+Studio Mode gives you the full workspace with complete control over every option.
+
+* Organized top toolbar with grouped menus for output audio formats, sync method, speed detection, and output options.
+* Interactive movie timeline and alignment chart showing where any cuts or filled gaps occurred.
+* Built-in 8-second Spot-Check audio preview buttons (**Play AD** and **Movie**) so you can listen to tricky spots right inside the app without opening a media player.
+* Searchable, filterable live text log with horizontal and vertical scrolling and customizable font settings.
+* One-click **Start Over** button when you are ready for your next movie.
+
+### Simple Mode
+
+Simple Mode is designed for fast, everyday syncing with large, easy-to-read, color-coded buttons.
+
+* Pick your movie and ADMaster automatically checks the same folder for matching Audio Description files.
+* Simple toggles for **Night Mode** and **Save inside a ready-to-play MKV movie**.
+* Clear circular progress indicator with estimated time remaining.
+* One-click **Play Result** and **Open Folder** buttons when finished.
+
+### Blind Mode
+
+Blind Mode is designed from the ground up for screen-reader users, low-vision users, and zero-vision keyboard operation.
+
+* Native screen-reader support with live status announcements and a first-launch screen-reader prompt.
+* Built-in spoken progress updates and rising audio chimes as each stage progresses.
+* High-contrast Dark and Light themes with extra-large text, color-coded high-visibility icons, and clean text wrapping for long movie filenames.
+* Single-key shortcuts that stay active throughout the Blind Mode workflow:
+  * `O`: Choose a movie file.
+  * `A`: Choose one or more Audio Description files.
+  * `S`: Start syncing.
+  * `Esc` pressed twice: Cancel an active sync safely.
+  * `P`: Speak current progress and time remaining.
+  * `R`: Repeat the finished sync summary and result.
+  * `T`: Speak and copy the next suggested spot-check timestamp.
+  * `L`: Read recent log lines aloud.
+  * `F`: Open the output folder.
+  * `+` and `-`: Adjust built-in speech speed.
+  * `F1`: Speak the full list of Blind Mode shortcuts.
+  * `Ctrl+Alt+B`: Switch into or out of Blind Mode from anywhere in the app.
+
+## Getting Started
+
+### Step 1: Download ADMaster
+
+Download the package for your operating system from the [ADMaster Releases page on GitHub](https://github.com/torrq/ADMaster/releases):
+
+* **Windows (64-bit)**: Extract `admaster-windows-x86_64.zip` and run `admaster.exe`.
+* **macOS (Apple Silicon and Intel)**: Extract `admaster-macos-universal.zip` and open `ADMaster.app`.
+* **Linux (64-bit, glibc 2.28 or newer)**: Extract `admaster-linux-x86_64.tar.gz` and run `./admaster`.
+
+Each download also includes the standalone `admaster-cli` command-line program for scripting and headless automation.
+
+### Step 2: Set Up FFmpeg and MKVToolNix in One Click
+
+ADMaster uses **FFmpeg** to read and encode audio and **MKVToolNix** to create finished MKV movies.
+
+* If you already have them installed, ADMaster detects them automatically.
+* If either tool is missing, ADMaster shows **Download FFmpeg** and **Download MKVToolNix** buttons right in the workspace and in **Settings -> Tools**.
+* Clicking a download button fetches the official binaries for Windows, macOS, or Linux, places them neatly in `ffmpeg` and `mkvtoolnix` folders next to ADMaster, and activates them immediately.
+
+### Step 3: Sync Your First Movie
+
+1. Open ADMaster and choose your reference movie file (or drag and drop it into the window).
+2. Add one or more Audio Description audio files. When multiple tracks are added, ADMaster finishes each track completely and writes its files right away before moving on to the next one.
+3. Click **Start Sync**.
+4. When finished, use the **Play AD** and **Movie** spot-check buttons to verify any detected cuts or filled gaps, or click **Open Folder** / **Reveal** to jump straight to your saved files.
+
+## Key Features for Everyday Use
+
+* **Automatic Speed Detection**: Detects whether an Audio Description track runs at European 25 fps PAL speed or standard 23.976 fps film speed by listening to the audio rather than guessing from filenames.
+* **Handles Different Movie Editions**: Aligns theatrical versus extended cuts, differing studio logos, and edited scenes, smoothly splicing in matching audio from the movie whenever a scene is missing from the AD track.
+* **Ready-to-Play MKV Output**: Preserves your movie's original surround audio untouched (even if you do not convert the main audio), keeps director and cast commentary tracks by default, marks AD tracks with the proper Visual Impaired flag, and automatically labels tracks with their detected channel layout and region (for example: `AD, Stereo (US)`, `AD, Stereo (UK)`, `AD, Stereo (US New)`, `AD, Surround 5.1 (US)`, or `AD, Surround 7.1 (UK)`).
+* **Night Mode Audio**: Optionally produces a loudness-balanced Night Mode stereo track so quiet narration is clear while loud action scenes stay comfortable for headphones or late-night viewing.
+* **Flexible Audio Formats**: Choose from `M4A (AAC)`, `WAV`, `W64`, `FLAC`, `MP3`, `AC3`, `EAC3`, and `Opus`, with customizable stereo and surround bitrates and customizable output filename patterns with hover tooltips and monospace previews.
+* **Remembers Your Window Setup**: Opens at a comfortable `1200x900` default size, remembers your window size, monitor position, and maximized state across restarts, and includes a two-click **Reset to Defaults** button in Settings.
 
 ---
 
-## Binaries & Workspace Architecture
+## Technical Documentation
+
+The sections below provide exact architectural, DSP, command-line, and build details for developers and advanced users.
+
+### Binaries and Workspace Architecture
 
 | Binary / Path | Purpose |
 | :--- | :--- |
-| **`admaster` / `admaster.exe`** | **GPU-Accelerated Desktop Studio (`gpui-fast`)** -- Adaptive `Compact` / `Regular` / `Wide` workspace with three modes (**Studio**, **Simple**, and accessible zero-vision **Blind** mode), Lucide SVG icons, `ffprobe` stream inspector (`Match Against`), custom AD output & log filename syntax templates, 4-stage live progress with clickable `Elapsed <-> ETA`, GPU canvas Movie Structure Map & Alignment Curve, Spot-Check list, and Output Files Ready. |
-| **`admaster-cli` / `admaster-cli.exe`** | **Headless Command-Line Runner** -- Zero-GUI batch automation for movie folders, multi-movie queue directories (`--batch`), and explicit `--ref` / `--ad` file pairs with real-time progress and `--json` machine-readable reporting. |
-| **`assets/icon.svg`** | Minimal vector master icon (Fuchsia & Amethyst interlocking PCHIP spline waves) compiled into `.ico` / `.icns` and rendered natively as SVG in GPUI. |
-| **`scripts/render_icon.py` & `render_banner.py`** | Build-time vector rasterizers that compile `assets/icon.svg` into multi-size `.ico`, `.icns`, and the README hero banner (`assets/banner.png`). |
+| **`admaster` / `admaster.exe`** | Pure-Rust GPU-accelerated desktop studio built on `gpui-fast` (`gpui-kit` / `gpui-component`) with responsive `Compact` / `Regular` / `Wide` layouts, Studio / Simple / Blind modes, AccessKit accessibility tree + live regions, non-blocking OS TTS + `rodio` earcons, `ffprobe` stream selector (`Match Against`), GPU canvas Movie Structure Map & Alignment Offset Curve, in-app 8-second FFmpeg + `rodio`/`paplay` Spot-Check A/B player, horizontally + vertically scrollable virtualized `uniform_list` Live Log, and cross-platform FFmpeg/MKVToolNix auto-downloader. |
+| **`admaster-cli` / `admaster-cli.exe`** | Zero-GUI headless CLI (`--no-default-features`) for single-movie folders, multi-movie `--batch` queues, and explicit `--ref` / `--ad` file pairs with dual-meter terminal progress and `--json` machine-readable reporting. |
+| **`src/ui_model.rs`** | Shared pure-Rust view model (`JobUiModel`, ETA invariants, `TrackStory`, `SpotCheckItem`, spoken formatting, drag-and-drop staging, platform Reveal/Open) shared identically across Studio, Simple, and Blind views. |
+| **`src/dsp/`** | Pure-Rust acoustic alignment, time-warping, and gap-filling engine adapted from ADSync, executing in `< 55 MB` peak RAM even on 3.5-hour features. |
+| **`assets/icon.svg` & `scripts/`** | High-contrast, colorblind-safe vector app icon (`#000000` background, `#38BDF8` border, `#60A5FA` + `#FDE047` audio waves, `#FFFFFF` center node) compiled by `scripts/render_icon.py` and `scripts/render_banner.py` into multi-size `.ico`, `.icns`, Lanczos-downsampled HiDPI PNGs (`32`/`64`/`128`/`256`), and `assets/banner.png`. |
 
----
+### Core DSP and Mastering Pipeline
 
-## Quick Start
+1. **Atomic Pre-Decoding & Bitstream Safety (`src/media.rs`)**:
+   Never seeks repeatedly into raw compressed bitstreams (`.dts`, `.ac3`, `.eac3`, `.thd`, `.dtshd`). Pre-decodes once atomically (`_tmp.wav` -> `os::rename`) to 8 kHz mono analysis WAVs with all-channel folddown (falling back to `c0` only if anti-phase stereo cancels to silence). Always passes `-nostdin` and `-rf64 auto` (avoiding the 4 GB RIFF WAV truncation limit beyond 3h06m), and runs every FFmpeg / `mkvmerge` subprocess through `run_cancellable_command` with live `-progress pipe:1` / `Progress: N%` parsing, instant `child.kill()` on cancel, and partial file cleanup.
+2. **3-Band Narration Speech Suppression (`src/dsp/filters.rs`)**:
+   4th-order zero-phase Butterworth SOS `filtfilt` cascade splits audio into Low (`< 250 Hz`, weight `1.0`), Mid/Speech (`250 - 1200 Hz`, weight `0.2`), and High (`> 1200 Hz`, weight `0.8`), attenuating narrator dialogue so correlation locks onto score and sound effects.
+3. **Automatic STFT Landmark Constellation PAL Speed Prober (`src/dsp/fingerprint.rs`)**:
+   In `PalMode::AutoDetect`, always decodes at native `1.0x` first (never inferring PAL from `[UK]` tags or shorter duration). Extracts STFT spectral peak constellation pairs with 70th-percentile peak flooring and performs single-pass `O(n_matches)` bucket histogram matching at `1.0x` (`23.976 fps`) and `1.042709x` (`25.0 fps`). Confirmed PAL transfers use dynamic sample-rate clock restoration (`asetrate = input_sr * (23.976023976 / 25.0)` followed by `aresample=48000`) probed from the actual input sample rate (`48000 -> 46033.966`, `44100 -> 42293.706`) rather than `atempo`.
+4. **100-Anchor Packed SIMD FFT Cross-Correlation (`src/dsp/correlation.rs`)**:
+   Evaluates 100 anchors across `5%..88%` of the timeline in parallel via `rayon` using thread-local cached 5-smooth `f32` SIMD FFTs (`rustfft`) with 2-real-in-1 Hermitian packing and parabolic sub-sample peak interpolation. Defines `winner_offset = t_ad - t_vid` (`> 0` trims start via post-input `-ss`; `< 0` prepends silence via `adelay`).
+5. **Second-Order Viterbi Lattice & Monotone PCHIP Streaming Warp (`src/dsp/warp.rs`)**:
+   When non-linear drift or scene cuts are detected (or `--force-warp` is set), receives `offset_hint = -winner_offset` (`t_vid - t_ad`), pre-computes 4 kHz 3-band signals, runs fingerprint-guided tight interior search + second-order Viterbi candidate lattice DP, filters micro-blip spurs, nudges cut boundaries into narrator silence windows, fits strictly monotone Fritsch-Carlson PCHIP cubic splines, and renders the 48 kHz warped audio in 30-second streaming chunks via 4-point Catmull-Rom cubic interpolation (`< 35 MB` peak RAM).
+6. **Windowed Reference Master Audio Gap Filling (`src/dsp/gap_fill.rs`)**:
+   Detects timeline voids `>= 0.25 s` from spline endpoint offset discontinuities and splices level-matched (`-2.0 dB` RMS capped) reference soundtrack audio across each void using `50 ms` equal-power cosine crossfades via windowed random-access WAV reads (`< 15 MB` peak RAM).
+7. **Track-by-Track Orchestration, BS.775 Downmix, EBU R128 & MKV Muxing (`src/pipeline.rs`)**:
+   * Decodes the movie 8 kHz reference once lazily, then processes each staged AD track end-to-end (align -> free 8 kHz ref buffer -> persist `sync_params.json` -> render & encode deliverables) before starting the next track.
+   * **ITU-R BS.775 2.0 Stereo Downmix** (applied whenever surround `channels >= 6`):
+     * Stereo: `-af "pan=stereo|c0=c0+0.7071*c2+0.7071*c4|c1=c1+0.7071*c2+0.7071*c5,alimiter=level_in=1:level_out=0.98:limit=0.98" -ac 2 -ar 48000`
+     * Night Mode: `-af "pan=stereo|c0=c0+0.7071*c2+0.7071*c4|c1=c1+0.7071*c2+0.7071*c5,loudnorm=I=-16:TP=-1.5:LRA=11" -ac 2 -ar 48000`
+   * **MKV Multiplexing (`mkvmerge`)**: Preserves original surround audio when `--convert-main` is disabled, inspects `mkvmerge -J` to retain commentary tracks (`flag_commentary` / `"commentary"` name, toggleable via `--no-commentary`), probes actual deliverable channel counts (`Mono`, `Stereo`, `Surround 5.1`, `Surround 7.1`, etc.) to resolve `mkv_ad_track_pattern` (default `AD, {channels}{tag_paren}`), and sets Matroska `flag-visual-impaired` metadata.
 
-### 1. Desktop GUI (`admaster`)
-Launch `admaster` (or `admaster.exe` on Windows, `ADMaster.app` on macOS) and drag-and-drop media directly into the window:
-* **Step 1 -- Reference Movie / Master**: Drop a video or surround master (`.mkv`, `.mp4`, `.m2ts`, `.dts`, `.dtshd`, `.thd`). ADMaster probes embedded audio streams asynchronously via `ffprobe` so you can pick the exact **Match Against** track (showing language, channel layout, codec, and default/commentary flags).
-* **Step 2 -- Tracks to Sync**: Drop one or more Audio Description or secondary audio files (`.mp3`, `.m4a`, `.flac`, `.aac`, `.ogg`, `.opus`, `.wav`, `.w64`, `.ac3`, `.eac3`, `.mka`) with live output filename previews.
-* **Movie Project Folder Drop**: Drop a folder containing a movie and audio tracks (or `source/` and `tosync/`) to automatically stage them in Step 1 and Step 2 so you can review settings before clicking **Start Sync** (enable immediate auto-start on drop in **Settings -> Appearance & Logs** if desired).
-* **Live Progress & Instant Cancel**: Watch per-track status, Overall + Current Task progress bars driven by live FFmpeg and `mkvmerge` progress streams, switch between **Elapsed** and **ETA** live (with configurable default in **Settings -> Appearance & Logs**), or click **Cancel Sync** to terminate running subprocesses immediately and clean up partial outputs.
-* **Output Format & Bitrate**: Defaults to `AAC (.m4a)` at `256 kbps`, with one-click switching (top bar or **Settings -> Deliverables**) to `WAV (.wav)`, `Wave64 (.w64)`, `FLAC (.flac)`, `MP3 (.mp3)`, `AC3 (.ac3)`, `EAC3 (.eac3)`, and `Opus (.opus)`, plus configurable Stereo and 5.1 Surround AC3 bitrates and custom AD output filename syntax.
-* **Three Workspace Modes (`--mode studio|simple|blind` or `Ctrl+Alt+B`)**: Switch seamlessly between full **Studio Mode**, big-button **Simple Mode** (auto-detecting sibling AD files with a single Night Mode switch), and **Blind Mode** (AccessKit + screen reader / OS speech + synthesized progress chimes + WCAG AAA high contrast + single-key keyboard shortcuts `O`, `A`, `S`, `P`, `R`, `T`, `L`, `F`, `F1`).
-* **Session Logs**: Saved alongside the source MKV folder by default. Customize the log folder and token-based filename pattern (`{title}`, `{mkv}`, `{date}`, `{time}`, `{datetime}`, `{tracks}`, `{method}`) in **Settings -> Appearance & Logs**.
-
-### 2. Command-Line Interface (`admaster-cli`)
+### Command-Line Interface (`admaster-cli`)
 
 ```powershell
 # 1. Auto-discover source/ and tosync/ inside a movie folder and also convert Main Audio:
@@ -49,62 +141,18 @@ admaster-cli --ref "F:\Master.mkv" --ref-stream 0:a:1 --ad "F:\Track_AD.mp3" --f
 # 5. Fast uncompressed 48kHz stereo WAV test pass (skip Night Mode loudnorm):
 admaster-cli "F:\uploads\queue\Movie1" --wav --no-night
 
-# 6. Render a 180-second test preview MKV sample with custom log filename template:
-admaster-cli "F:\uploads\queue\Movie1" --preview 180 -m --log-pattern "{mkv}_sync_{date}.log"
+# 6. Render a 180-second preview MKV with custom MKV track tag and log templates:
+admaster-cli "F:\uploads\queue\Movie1" --preview 180 --mux --mkv-ad-pattern "AD, {channels}{tag_paren}" --log-pattern "{mkv}_sync_{date}.log"
 ```
 
-Run `admaster-cli --help` for the complete list of flags (`--format`, `--bitrate`, `--surround-bitrate`, `--anchors`, `--min-confidence`, `--offset-only`, `--pal`, `--no-pal`, `--no-speed-detect`, `--no-multiband`, `--no-gap-fill`, `--stereo-only`, `--target-i`, `--target-tp`, `--threads`, `--clean-scratch`, `--keep-scratch`, `--log-dir`, `--log-pattern`, `--no-log-to-file`, `--no-render`, `--json`).
+Run `admaster-cli --help` for the complete list of flags (`--format`, `--bitrate`, `--surround-bitrate`, `--anchors`, `--min-confidence`, `--offset-only`, `--force-warp`, `--pal`, `--no-pal`, `--no-speed-detect`, `--no-multiband`, `--no-gap-fill`, `--stereo-only`, `--no-night`, `--no-commentary`, `--mkv-ad-pattern`, `--target-i`, `--target-tp`, `--threads`, `--clean-scratch`, `--keep-scratch`, `--log-dir`, `--log-pattern`, `--no-log-to-file`, `--no-render`, `--json`).
 
----
+### Building from Source
 
-## Core DSP & Mastering Pipeline
-
-1. **3-Band Narration Speech Suppression (`src/dsp/filters.rs`)**:
-   4th-order zero-phase Butterworth SOS `filtfilt` cascade splits audio into Low (`< 250 Hz`), Mid/Speech (`250 - 1200 Hz`), and High (`> 1200 Hz`) bands, downweighting the narrator speech band to `0.2` so alignment locks onto background score and sound effects rather than voiceover narration.
-2. **Automatic Landmark Constellation PAL Speed Prober (`src/dsp/fingerprint.rs`)**:
-   Always decodes at native `1.0x` first (never blindly assuming PAL from `[UK]` filename tags), extracts STFT spectral peak pairs with 70th-percentile peak flooring, and runs single-pass `O(n_matches)` bucket histogram matching at native `1.0x` (`23.976 fps`) and PAL `1.042709x` (`25.0 fps`). When a true PAL transfer is confirmed, applies dynamic sample-rate clock restoration (`asetrate = input_sr * 23.976024 / 25.0`, `aresample=48000`).
-3. **100-Anchor Packed SIMD FFT Cross-Correlation (`src/dsp/correlation.rs`)**:
-   Evaluates 100 anchors across `5%..88%` of the timeline in parallel via `rayon` using thread-local cached 5-smooth `f32` SIMD FFTs with 2-real-in-1 Hermitian packing and parabolic sub-sample peak interpolation.
-4. **Second-Order Viterbi Lattice & Monotone PCHIP Warping (`src/dsp/warp.rs`)**:
-   When alternate cuts, reel splices, or censorship trims are detected (or `--force-warp` is enabled), pre-computes 4 kHz 3-band signals, runs fingerprint-guided tight interior search + second-order Viterbi dynamic programming, strips spurious micro-blips, nudges structural cut boundaries into narrator silence windows, fits monotone Fritsch-Carlson PCHIP cubic splines, and renders the warped stereo track in 30-second streaming chunks via 4-point Catmull-Rom cubic interpolation (`< 35 MB` peak RAM).
-5. **Windowed Reference Master Audio Gap Filling (`src/dsp/gap_fill.rs`)**:
-   Detects excised scenes / timeline voids (`>= 0.25 s`) using spline-endpoint offset analysis and splices level-matched (`-2.0 dB` RMS capped) reference soundtrack audio across the gap with `50 ms` equal-power cosine crossfades via windowed WAV reads (`< 15 MB` RAM).
-6. **ITU-R BS.775 True 2.0 Stereo & EBU R128 Night Mode (`src/pipeline.rs`)**:
-   * **ITU-R BS.775 Downmix Matrix**: `c0 = L + 0.7071*C + 0.7071*Ls`, `c1 = R + 0.7071*C + 0.7071*Rs` with explicit `-ac 2` and `-ar 48000`.
-   * **Stereo Deliverable**: BS.775 downmix + `alimiter=level_in=1:level_out=0.98:limit=0.98`.
-   * **Night Mode Deliverable**: BS.775 downmix + EBU R128 loudness normalization (`loudnorm=I=-16:TP=-1.5:LRA=11`).
-
----
-
-## Credits, Acknowledgments & Open-Source Software
-
-ADMaster stands on the shoulders of outstanding open-source audio, video, and Rust projects. Full credit and gratitude go to their authors and maintainers:
-
-### Core Alignment & Media Engines
-* **[ADSync](https://github.com/JohnnyTheCoder1/ADSync)** by **Anilo ([JohnnyTheCoder1](https://github.com/JohnnyTheCoder1))** (*MIT License -- Copyright (c) 2026 Anilo*) -- The foundational non-linear Audio Description alignment architecture from which ADMaster's Rust warping pipeline (`src/dsp/`) is adapted, including 3-band narration speech suppression, STFT acoustic landmark constellation speed probing, second-order Viterbi candidate lattice dynamic programming, monotone Fritsch-Carlson PCHIP spline fitting, and silence-aware cut boundary refinement.
-* **[FFmpeg](https://github.com/FFmpeg/FFmpeg)** by **The FFmpeg Developers** (*LGPLv2.1+ / GPLv2+*) -- Universal multimedia framework invoked as an external subprocess for container probing (`ffprobe`), stream decoding, dynamic `asetrate` PAL clock conversion, ITU-R BS.775 surround downmixing, EBU R128 `loudnorm` loudness normalization, and AAC / AC3 encoding.
-* **[MKVToolNix](https://github.com/mbunkus/mkvtoolnix)** by **[Moritz Bunkus](https://github.com/mbunkus)** (*GPLv2*) -- Matroska multimedia manipulation suite (`mkvmerge`, `mkvpropedit`, `mkvextract`) invoked as an external subprocess for final MKV multiplexing, visual-impaired (`flag-visual-impaired`) and commentary (`flag-commentary`) track flagging, and chapter extraction/injection.
-
-### Rust GUI, Vector & DSP Ecosystem
-* **[GPUI / GPUI-Fast & GPUI Kit](https://github.com/longbridge/gpui-component)** (*Apache-2.0*) -- GPU-accelerated pure-Rust desktop UI framework and component kit powering ADMaster Studio, Simple, and Blind modes.
-* **[AccessKit](https://github.com/AccessKit/accesskit)** (*MIT / Apache-2.0*) -- Native cross-platform screen-reader accessibility tree and live regions.
-* **[Lucide Icons](https://lucide.dev)** (*ISC*) -- Crisp vector iconography across toolbars, status indicators, and settings panes.
-* **[rodio](https://github.com/RustAudio/rodio)** & **[tts-rs](https://github.com/ndarilek/tts-rs)** (*MIT / Apache-2.0*) -- Synthesized audio progress chimes (earcons) and native OS text-to-speech announcements for Blind Mode.
-* **[resvg](https://github.com/linebender/resvg)** & **[tiny-skia](https://github.com/linebender/tiny-skia)** by **[Yevhenii Reizner](https://github.com/RazrFalcon) & the Linebender team** (*MIT / Apache-2.0*) -- Pure-Rust SVG parsing and high-precision 2D vector rasterization for crisp HiDPI icons.
-* **[RustFFT](https://github.com/ejmahler/RustFFT)** by **[Elliott Mahler (ejmahler)](https://github.com/ejmahler)** (*MIT / Apache-2.0*) -- SIMD-accelerated pure-Rust Fast Fourier Transform library used for packed 5-smooth `f32` anchor cross-correlation and STFT spectral landmark extraction.
-* **[Rayon](https://github.com/rayon-rs/rayon)** by **[Niko Matsakis](https://github.com/nikomatsakis) & [Josh Stone](https://github.com/cuviper)** (*MIT / Apache-2.0*) -- Data-parallel work-stealing concurrency library accelerating multi-core anchor correlation and Viterbi lattice scoring.
-* **[rfd (Rusty File Dialog)](https://github.com/PolyMeilex/rfd)** by **[PolyMeilex](https://github.com/PolyMeilex)** (*MIT*) -- Native cross-platform file and folder picker dialogs.
-* **[Crossbeam](https://github.com/crossbeam-rs/crossbeam)** by **The Crossbeam Project Developers** (*MIT / Apache-2.0*) -- Lock-free channels powering real-time pipeline event streaming between background DSP worker threads and the GUI.
-* **[Serde](https://github.com/serde-rs/serde)** & **[toml-rs](https://github.com/toml-rs/toml)** (*MIT / Apache-2.0*) -- Configuration serialization (`config.toml` and `sync_params.json` scratch caching).
-* **[Chrono](https://github.com/chronotope/chrono)** (*MIT / Apache-2.0*) -- Timestamp formatting for session logs and reports.
-* **[directories-rs](https://github.com/dirs-dev/directories-rs)** (*MIT / Apache-2.0*) -- Standard platform configuration directory resolution.
-
----
-
-## Building from Source
+Requires Rust stable (`2021` edition). All three release checks below match `.github/workflows/release.yml` (Windows `x86_64`, Linux `x86_64` glibc 2.28+ via `cargo-zigbuild`, macOS Universal `arm64 + x86_64`):
 
 ```powershell
-# Run unit tests (PCHIP monotonicity, packed FFT correlation, Viterbi warp, log tokens):
+# Run release unit tests (PCHIP monotonicity, packed FFT correlation, Viterbi warp, MKV tagging, log tokens):
 cargo test --release --locked
 
 # Build optimized release binaries (admaster + admaster-cli):
@@ -114,10 +162,27 @@ cargo build --release --locked --bins
 cargo check --release --locked --no-default-features --bin admaster-cli
 ```
 
----
+### Credits, Acknowledgments, and Open-Source Software
 
-## License & Third-Party Notices
+ADMaster stands on the shoulders of outstanding open-source audio, video, and Rust projects:
+
+#### Core Alignment and Media Engines
+* **[ADSync](https://github.com/JohnnyTheCoder1/ADSync)** by **Anilo ([JohnnyTheCoder1](https://github.com/JohnnyTheCoder1))** (*MIT License -- Copyright (c) 2026 Anilo*) -- Foundational non-linear Audio Description alignment architecture adapted into ADMaster's Rust DSP pipeline (`src/dsp/`).
+* **[FFmpeg](https://github.com/FFmpeg/FFmpeg)** by **The FFmpeg Developers** (*LGPLv2.1+ / GPLv2+*) -- External media engine for stream probing (`ffprobe`), decoding, `asetrate` PAL conversion, ITU-R BS.775 downmixing, EBU R128 `loudnorm`, and encoding.
+* **[MKVToolNix](https://github.com/mbunkus/mkvtoolnix)** by **[Moritz Bunkus](https://github.com/mbunkus)** (*GPLv2*) -- External Matroska toolkit (`mkvmerge`, `mkvpropedit`, `mkvextract`) for MKV multiplexing, visual-impaired/commentary flagging, and chapters.
+
+#### Rust GUI, Accessibility, and DSP Ecosystem
+* **[GPUI / GPUI-Fast & GPUI Kit](https://github.com/longbridge/gpui-component)** (*Apache-2.0*) -- GPU-accelerated pure-Rust UI framework and component library.
+* **[AccessKit](https://github.com/AccessKit/accesskit)** (*MIT / Apache-2.0*) -- Native cross-platform screen-reader accessibility tree and live regions.
+* **[Lucide Icons](https://lucide.dev)** (*ISC*) -- Vector iconography across toolbars, indicators, and settings.
+* **[rodio](https://github.com/RustAudio/rodio)** & **[tts-rs](https://github.com/ndarilek/tts-rs)** (*MIT / Apache-2.0*) -- Spot-Check audio playback, synthesized progress earcons, and OS text-to-speech.
+* **[RustFFT](https://github.com/ejmahler/RustFFT)** by **[Elliott Mahler (ejmahler)](https://github.com/ejmahler)** (*MIT / Apache-2.0*) -- SIMD-accelerated Fast Fourier Transform library.
+* **[Rayon](https://github.com/rayon-rs/rayon)** by **[Niko Matsakis](https://github.com/nikomatsakis) & [Josh Stone](https://github.com/cuviper)** (*MIT / Apache-2.0*) -- Work-stealing data parallelism.
+* **[rfd (Rusty File Dialog)](https://github.com/PolyMeilex/rfd)** by **[PolyMeilex](https://github.com/PolyMeilex)** (*MIT*) -- Native cross-platform file and folder dialogs.
+* **[Crossbeam](https://github.com/crossbeam-rs/crossbeam)**, **[Serde](https://github.com/serde-rs/serde)**, **[toml-rs](https://github.com/toml-rs/toml)**, **[Chrono](https://github.com/chronotope/chrono)**, and **[directories-rs](https://github.com/dirs-dev/directories-rs)** (*MIT / Apache-2.0*).
+
+### License and Third-Party Notices
 
 **ADMaster** is Copyright (c) 2026 **torrq** and licensed under the [MIT License](LICENSE).
 
-Portions of the non-linear audio alignment pipeline in `src/dsp/` are adapted from **[ADSync](https://github.com/JohnnyTheCoder1/ADSync)**, Copyright (c) 2026 **Anilo ([JohnnyTheCoder1](https://github.com/JohnnyTheCoder1))**, licensed under the [MIT License](LICENSE). Full copyright and permission notices for ADSync and all third-party dependencies are included in [`LICENSE`](LICENSE) and inside the application's **About** screen.
+Portions of the non-linear audio alignment pipeline in `src/dsp/` are adapted from **[ADSync](https://github.com/JohnnyTheCoder1/ADSync)**, Copyright (c) 2026 **Anilo ([JohnnyTheCoder1](https://github.com/JohnnyTheCoder1))**, licensed under the [MIT License](LICENSE). Full copyright and permission notices are included in [`LICENSE`](LICENSE) and in the application's **About** screen.

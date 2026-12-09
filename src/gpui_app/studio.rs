@@ -15,11 +15,12 @@ use admaster::ui_model::{
 use gpui_kit::accesskit;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::Input;
+use gpui_kit::component::scroll::{Scrollbar, ScrollbarAxis, ScrollbarMode};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     anchored, deferred, div, px, uniform_list, Anchor, AnyElement, App, ClickEvent, Context,
-    CursorStyle, InteractiveElement as _, IntoElement, ParentElement as _, ScrollStrategy,
-    StatefulInteractiveElement as _, Styled, Window,
+    CursorStyle, InteractiveElement as _, IntoElement, ListHorizontalSizingBehavior,
+    ParentElement as _, ScrollStrategy, StatefulInteractiveElement as _, Styled, Window,
 };
 use std::rc::Rc;
 
@@ -2760,6 +2761,11 @@ impl AdmasterRoot {
         let log_font = self.model.config.log_font_family.clone();
         let log_font_sz = self.model.config.log_font_size.clamp(9.0, 20.0);
         let row_h = (log_font_sz + 7.5).max(16.0);
+        let longest_filtered_idx = filtered
+            .iter()
+            .enumerate()
+            .max_by_key(|(_, &line_idx)| self.model.console_lines[line_idx].chars().count())
+            .map(|(pos, _)| pos);
 
         let list_elem = uniform_list(
             "studio-live-log",
@@ -2779,15 +2785,14 @@ impl AdmasterRoot {
                         text_col
                     };
                     let mut row = div()
-                        .w_full()
                         .h(scaled_px(row_h, scale))
-                        .px(scaled_px(8.0, scale))
+                        .pl(scaled_px(8.0, scale))
+                        .pr(scaled_px(24.0, scale))
                         .flex()
                         .items_center()
-                        .overflow_hidden()
+                        .whitespace_nowrap()
                         .text_size(scaled_px(log_font_sz, scale))
-                        .text_color(col)
-                        .truncate();
+                        .text_color(col);
                     if !log_font.trim().is_empty()
                         && !log_font.eq_ignore_ascii_case("System Sans")
                     {
@@ -2802,8 +2807,12 @@ impl AdmasterRoot {
                 rows
             }),
         )
+        .with_horizontal_sizing_behavior(ListHorizontalSizingBehavior::Unconstrained)
+        .with_width_from_item(longest_filtered_idx)
         .track_scroll(&self.log_scroll_handle)
-        .size_full();
+        .size_full()
+        .pb(px(14.0))
+        .pr(px(12.0));
 
         div()
             .flex()
@@ -2943,15 +2952,23 @@ impl AdmasterRoot {
             )
             .child(
                 div()
+                    .relative()
                     .flex_1()
                     .min_h_0()
+                    .min_w_0()
                     .w_full()
                     .rounded(px(6.0))
                     .bg(pal.well)
                     .border_1()
                     .border_color(pal.border)
                     .overflow_hidden()
-                    .child(list_elem),
+                    .child(list_elem)
+                    .child(
+                        Scrollbar::new(&self.log_scroll_handle)
+                            .id("studio-live-log-scrollbar")
+                            .axis(ScrollbarAxis::Both)
+                            .mode(ScrollbarMode::Always),
+                    ),
             )
     }
 }

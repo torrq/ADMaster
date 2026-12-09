@@ -2,6 +2,16 @@
 
 All notable changes to **ADMaster** are documented in this file.
 
+## [3.0.3] - 2026-12-09
+
+### Fixed & Improved
+* **Horizontal Scrolling in Text Log (`src/gpui_app/studio.rs`)**: Enabled unconstrained horizontal sizing with `with_width_from_item(longest_filtered_idx)`, replaced row `.truncate()` clipping with `.whitespace_nowrap()`, and added persistent vertical + horizontal scrollbars (`ScrollbarAxis::Both`, `ScrollbarMode::Always`) so long log lines never get cut off.
+* **Blind Mode Long Filename Wrapping (`src/gpui_app/blind.rs`)**: Added `.min_w_0()` and `.overflow_hidden()` to Blind Mode banners (`"Sync complete for ..."`), progress cards, error alerts, and file-selection action buttons so long movie and AD filenames wrap cleanly inside their boxes.
+* **High-Contrast / Blind Mode Button Hover & Contrast (`src/gpui_app/ui_widgets.rs`)**: Fixed `BtnKind::Secondary` hover background (previously using `pal.border`, which appeared pure white in High-Contrast Dark and near-black in High-Contrast Light) to use readable high-contrast slate hover fills with accent border highlights, and fixed selected Primary / `toggle_pill` text contrast in High-Contrast Light mode.
+* **Refreshed Documentation (`README.md`)**: Rewrote the top half of `README.md` in plain, screen-reader-friendly English for everyday users while expanding the bottom half with complete technical, DSP, CLI, and build documentation.
+
+---
+
 ## [3.0.2] - 2026-12-09
 
 ### Changed

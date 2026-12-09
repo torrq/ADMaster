@@ -197,43 +197,45 @@ jobs:
         uses: softprops/action-gh-release@v3
         with:
           draft: true
-          name: ADMaster v3.0.2
+          name: ADMaster v3.0.3
           generate_release_notes: false
           body: |
-            ## ADMaster v3.0.2 -- What's New Since v2.0.5
+            ## ADMaster v3.0.3 -- Complete Changelog Since v2.0.5
 
-            ADMaster v3.0.2 is a major upgrade from v2.0.5 with a completely rebuilt desktop interface, built-in setup for required tools, smarter multi-track syncing, automatic channel and region tagging, and much better accessibility for low-vision and blind users.
+            ADMaster v3.0.3 is a major upgrade from v2.0.5 (combining all v3.0.0, v3.0.1, v3.0.2, and v3.0.3 improvements into one release). It brings a completely rebuilt desktop app, one-click setup for required tools, in-app spot-check audio previews, smarter MKV merging and track naming, and first-class accessibility for low-vision and blind users.
 
             ### Brand-New Interface & Three Modes
             - **Faster, Cleaner Desktop App**: Rebuilt from the ground up for smoother performance and cleaner layouts at any window size, with slightly larger default text for comfortable reading, a generous `1200x900` default window size, and crisp vector icons throughout.
-            - **New High-Contrast, Colorblind-Safe App Icon**: Redesigned with bold blue and yellow waves on a black background with a bright border so it stands out clearly on both light and dark taskbars and remains easy to recognize for users with low vision or color blindness.
+            - **New High-Contrast, Colorblind-Safe App Icon**: Redesigned with bold blue and yellow waves on a black background with a bright border so it stands out clearly on both light and dark taskbars and remains easy to recognize with low vision or color blindness, paired with high-resolution anti-aliased icons across the app.
             - **Studio Mode**: Organized top bar with grouped dropdown menus for audio formats, sync method, speed detection, and output options, a **Start Over** button to begin a fresh movie in one click, interactive timeline and alignment charts, and a clearer bottom step indicator with icons.
             - **Simple Mode**: A streamlined, large-button experience with color-coded icons -- pick a movie, automatically find matching Audio Description files in the same folder, toggle Night Mode or **Save inside a ready-to-play MKV movie**, watch a clear progress ring with time remaining, and open or play your finished file in one click.
-            - **Blind Mode**: Built specifically for screen-reader, low-vision, and zero-vision users, featuring full screen-reader announcements, built-in spoken progress updates, rising audio chimes, distinct color-coded high-visibility icons that work on both Dark and Light high-contrast themes, extra-large text, a first-launch screen-reader prompt, single-key shortcuts (`O` for movie, `A` for AD, `S` to start, `P` for progress, `R` for result, `T` for spot-check timestamps, `F` to open folder, `F1` for help), and `Ctrl+Alt+B` to switch modes anytime.
+            - **Blind Mode**: Built specifically for screen-reader, low-vision, and zero-vision users, featuring full screen-reader announcements, built-in spoken progress updates, rising audio chimes, distinct color-coded high-visibility icons on both Dark and Light high-contrast themes, extra-large text, clean wrapping for long movie filenames inside result and button boxes, a first-launch screen-reader prompt, single-key shortcuts (`O` for movie, `A` for AD, `S` to start, `Esc` twice to cancel, `P` for progress, `R` for result, `T` for spot-check timestamps, `L` to read log, `F` to open folder, `+`/`-` for speech speed, `F1` for help), and `Ctrl+Alt+B` to switch modes anytime.
 
             ### One-Click FFmpeg & MKVToolNix Setup
             - **Download Missing Tools Automatically**: If FFmpeg or MKVToolNix is not installed on your computer yet, ADMaster now shows **Download FFmpeg** and **Download MKVToolNix** buttons right in Settings and the main workspace. Clicking them downloads the official binaries for Windows, macOS, or Linux directly into `ffmpeg/` and `mkvtoolnix/` folders right next to ADMaster and activates them automatically.
 
             ### Smoother Multi-Track Syncing & In-App Spot-Checks
             - **One Track at a Time**: When you add multiple Audio Description files for a movie, ADMaster now finishes each track completely and writes its finished files right away before moving on to the next track, while still reading the movie audio only once.
-            - **Listen to Spot-Checks Inside ADMaster**: Every suggested spot-check timestamp on the results screen now has **Play AD** and **Movie** buttons so you can listen to an 8-second audio clip around cuts or filled gaps right inside the app without opening a media player.
+            - **Listen to Spot-Checks Right Inside ADMaster**: Every suggested spot-check timestamp on the results screen now has **Play AD**, **Movie**, and **Stop** buttons so you can listen to an 8-second audio clip around cuts or filled gaps without leaving the app.
 
             ### Smarter MKV Merging & Automatic Channel / Region Track Names
             - **Preserve Original Movie Audio**: Merging synced Audio Description into an MKV file now works even when **Convert Main Audio** is turned off -- your movie's original surround audio is copied untouched.
-            - **Keep Commentary Tracks**: Director and cast commentary tracks in your movie are now kept automatically when creating a merged MKV (you can turn this off in Settings).
+            - **Keep Commentary Tracks**: Director and cast commentary tracks in your movie are now kept automatically when creating a merged MKV (you can turn this off in Settings or with `--no-commentary` in the command-line tool).
             - **Automatic Channel & Region Track Tagging**: AD tracks are automatically named inside your MKV using their real audio channel layout (`Mono`, `Stereo`, `Surround 5.1`, `Surround 7.1`, etc.) plus any detected region or edition (`US`, `UK`, `New`, or `(1)` / `(2)` when multiple tracks match):
               - Examples: `AD, Stereo (US)`, `AD, Stereo (UK)`, `AD, Stereo (US New)`, `AD, Surround 5.1 (US)`, `AD, Surround 5.1 (US 1)`, `AD, Surround 5.1 (US 2)`, `AD, Surround 7.1 (UK)`, or `AD, Stereo` / `AD, Stereo (1)` when no region is specified.
-              - Live `MKV:` preview tags in Step 2 show the exact track name before you start, and you can customize the naming pattern in Settings.
+              - Live `MKV:` preview badges in Step 2 show the exact track name before you start, and you can customize the naming pattern in Settings (or with `--mkv-ad-pattern` in the command-line tool).
 
-            ### Settings, Window Memory & Polish
-            - **Clearer Settings & One-Click Format Cards**: Settings are organized into focused categories with full-width **Lossy** and **Lossless** format cards, hover tooltips on every filename/tag token button showing what it produces, monospace filename previews everywhere, and a two-click **Reset to Defaults** button.
+            ### Settings, Text Log, Window Memory & About Screen
+            - **Clearer Settings & One-Click Format Cards**: Settings are organized into 8 focused categories with full-width **Lossy** and **Lossless** format cards, hover tooltips on every filename and track-tag token button showing what it produces, monospace filename previews everywhere, and a two-click **Reset to Defaults** button.
+            - **Horizontally & Vertically Scrollable Text Log**: Long lines in the live Text Log now scroll smoothly left and right with visible scrollbars instead of getting cut off, alongside search, filters, Auto-scroll, and Settings to choose your preferred log font and text size (defaulting to crisp monospace).
             - **Remembers Window Position & Monitor**: ADMaster now reliably remembers your window size, exact screen position across multiple monitors, and maximized state when you reopen it, while automatically recentering if a monitor is unplugged.
-            - **Live Log Improvements**: Smooth scrolling on long logs plus Settings to choose your preferred log font and text size (defaulting to crisp monospace).
-            - **Redesigned About Screen**: Cleanly centered layout with clickable links to every open-source project ADMaster relies on.
-            - **Batch Mode Temporarily Removed**: Batch folder queuing has been paused for this release while it is being redesigned properly for a future update.
+            - **Redesigned About Screen**: Cleanly centered layout with clickable links to every open-source project ADMaster relies on, quick config-file reveal, and collapsible license notices.
+            - **Batch Mode Temporarily Removed**: Batch folder queuing has been paused in the desktop app while it is being redesigned properly for a future update (still available in `admaster-cli --batch`).
 
             ### Reliability & Bug Fixes
             - Fixed a Windows startup error (`TaskDialogIndirect could not be located`) on some systems.
+            - Fixed hovering over Settings sidebar items and secondary buttons in Blind / High-Contrast Mode turning pure white in Dark Mode or very dark in Light Mode, and improved selected button text readability in High-Contrast Light Mode.
+            - Fixed long movie filenames overflowing outside the `"Sync complete for ..."` banner and file buttons in Blind Mode.
             - Fixed custom AD output filenames sometimes being skipped incorrectly before syncing started.
             - Fixed the bottom step indicator switching to **Review** while tracks were still processing.
             - Fixed Blind Mode keyboard shortcuts accidentally triggering while typing in Settings fields.

@@ -98,6 +98,8 @@ impl AdmasterRoot {
                 .unwrap_or_else(|| "Estimating remaining time".to_string());
 
             div()
+                .w_full()
+                .min_w_0()
                 .flex()
                 .flex_col()
                 .gap(scaled_px(14.0, b_scale))
@@ -116,6 +118,9 @@ impl AdmasterRoot {
                         .aria_min_numeric_value(0.0)
                         .aria_max_numeric_value(100.0)
                         .focusable()
+                        .w_full()
+                        .min_w_0()
+                        .overflow_hidden()
                         .p(scaled_px(16.0, b_scale))
                         .rounded(px(10.0))
                         .border_2()
@@ -127,8 +132,10 @@ impl AdmasterRoot {
                         .gap(scaled_px(8.0, b_scale))
                         .child(
                             div()
+                                .w_full()
+                                .min_w_0()
                                 .flex()
-                                .items_center()
+                                .items_start()
                                 .gap(scaled_px(12.0, b_scale))
                                 .child(blind_icon_badge(
                                     IconName::Activity,
@@ -138,6 +145,8 @@ impl AdmasterRoot {
                                 ))
                                 .child(
                                     div()
+                                        .flex_1()
+                                        .min_w_0()
                                         .text_size(scaled_px(22.0, b_scale))
                                         .font_weight(gpui_kit::FontWeight::BOLD)
                                         .text_color(pal.text_primary)
@@ -151,6 +160,8 @@ impl AdmasterRoot {
                         )
                         .child(
                             div()
+                                .w_full()
+                                .min_w_0()
                                 .text_size(scaled_px(18.0, b_scale))
                                 .text_color(pal.text_secondary)
                                 .child(eta_spoken),
@@ -197,6 +208,8 @@ impl AdmasterRoot {
             let (warn, summary_spoken) = self.model.build_completion_spoken();
 
             div()
+                .w_full()
+                .min_w_0()
                 .flex()
                 .flex_col()
                 .gap(scaled_px(14.0, b_scale))
@@ -206,6 +219,9 @@ impl AdmasterRoot {
                         .role(accesskit::Role::Heading)
                         .aria_label(summary_spoken.clone())
                         .focusable()
+                        .w_full()
+                        .min_w_0()
+                        .overflow_hidden()
                         .p(scaled_px(16.0, b_scale))
                         .rounded(px(10.0))
                         .border_2()
@@ -213,7 +229,7 @@ impl AdmasterRoot {
                         .bg(pal.surface)
                         .focus_visible(move |s| s.border_3().border_color(focus_col))
                         .flex()
-                        .items_center()
+                        .items_start()
                         .gap(scaled_px(12.0, b_scale))
                         .child(blind_icon_badge(
                             if warn {
@@ -232,6 +248,7 @@ impl AdmasterRoot {
                         .child(
                             div()
                                 .flex_1()
+                                .min_w_0()
                                 .text_size(scaled_px(20.0, b_scale))
                                 .font_weight(gpui_kit::FontWeight::BOLD)
                                 .text_color(if warn { pal.warning } else { pal.success })
@@ -326,13 +343,16 @@ impl AdmasterRoot {
                         .id("blind-error-box")
                         .role(accesskit::Role::Alert)
                         .aria_label(format!("Error: {} {}", err, hint))
+                        .w_full()
+                        .min_w_0()
+                        .overflow_hidden()
                         .p(scaled_px(14.0, b_scale))
                         .rounded(px(8.0))
                         .border_2()
                         .border_color(pal.error)
                         .bg(pal.surface)
                         .flex()
-                        .items_center()
+                        .items_start()
                         .gap(scaled_px(12.0, b_scale))
                         .child(blind_icon_badge(
                             IconName::CircleX,
@@ -343,6 +363,7 @@ impl AdmasterRoot {
                         .child(
                             div()
                                 .flex_1()
+                                .min_w_0()
                                 .text_size(scaled_px(18.0, b_scale))
                                 .font_weight(gpui_kit::FontWeight::BOLD)
                                 .text_color(pal.error)
@@ -354,6 +375,8 @@ impl AdmasterRoot {
             };
 
             div()
+                .w_full()
+                .min_w_0()
                 .flex()
                 .flex_col()
                 .gap(scaled_px(14.0, b_scale))
@@ -407,6 +430,7 @@ impl AdmasterRoot {
                 div()
                     .mx_auto()
                     .w_full()
+                    .min_w_0()
                     .max_w(scaled_px(820.0, b_scale))
                     .flex()
                     .flex_col()
@@ -525,6 +549,8 @@ fn blind_action_btn(
         .when(!shortcut.is_empty(), |d| d.aria_keyshortcuts(shortcut.to_string()))
         .focusable()
         .w_full()
+        .min_w_0()
+        .overflow_hidden()
         .p(scaled_px(14.0, scale))
         .rounded(px(10.0))
         .border_2()
@@ -541,6 +567,7 @@ fn blind_action_btn(
         .child(
             div()
                 .flex_1()
+                .min_w_0()
                 .text_size(scaled_px(18.0, scale))
                 .font_weight(gpui_kit::FontWeight::BOLD)
                 .text_color(pal.text_primary)

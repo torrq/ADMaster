@@ -18,6 +18,18 @@ pub enum BtnKind {
     Ghost,
 }
 
+fn secondary_hover_bg(pal: &AdPalette) -> Hsla {
+    if pal.high_contrast {
+        if pal.dark {
+            rgb(0x263142).into()
+        } else {
+            rgb(0xCBD5E1).into()
+        }
+    } else {
+        pal.border
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn action_btn(
     id: impl Into<gpui_kit::ElementId>,
@@ -43,17 +55,27 @@ pub fn action_btn(
             pal.error,
             pal.error.opacity(0.32),
         ),
-        BtnKind::Secondary => (pal.surface_alt, pal.text_primary, pal.border, pal.border),
+        BtnKind::Secondary => (
+            pal.surface_alt,
+            pal.text_primary,
+            pal.border,
+            secondary_hover_bg(pal),
+        ),
         BtnKind::Ghost => (gpui_kit::transparent_black(), pal.text_secondary, gpui_kit::transparent_black(), pal.surface_alt),
     };
     let fg = if kind == BtnKind::Primary && !disabled {
-        if pal.high_contrast {
+        if pal.high_contrast && pal.dark {
             gpui_kit::black()
         } else {
             gpui_kit::white()
         }
     } else {
         fg
+    };
+    let hover_border = if kind == BtnKind::Secondary && pal.high_contrast {
+        pal.accent
+    } else {
+        border
     };
 
     let focus_border = pal.focus_ring;
@@ -77,7 +99,7 @@ pub fn action_btn(
         .text_color(fg)
         .when(!disabled, |d| {
             d.cursor(CursorStyle::PointingHand)
-                .hover(move |s| s.bg(hover_bg))
+                .hover(move |s| s.bg(hover_bg).border_color(hover_border))
                 .focus_visible(move |s| s.border_3().border_color(focus_border))
                 .on_click(on_click)
         })
@@ -113,7 +135,12 @@ pub fn action_btn_with_tooltip(
             pal.error,
             pal.error.opacity(0.32),
         ),
-        BtnKind::Secondary => (pal.surface_alt, pal.text_primary, pal.border, pal.border),
+        BtnKind::Secondary => (
+            pal.surface_alt,
+            pal.text_primary,
+            pal.border,
+            secondary_hover_bg(pal),
+        ),
         BtnKind::Ghost => (
             gpui_kit::transparent_black(),
             pal.text_secondary,
@@ -122,13 +149,18 @@ pub fn action_btn_with_tooltip(
         ),
     };
     let fg = if kind == BtnKind::Primary && !disabled {
-        if pal.high_contrast {
+        if pal.high_contrast && pal.dark {
             gpui_kit::black()
         } else {
             gpui_kit::white()
         }
     } else {
         fg
+    };
+    let hover_border = if kind == BtnKind::Secondary && pal.high_contrast {
+        pal.accent
+    } else {
+        border
     };
 
     let focus_border = pal.focus_ring;
@@ -152,7 +184,7 @@ pub fn action_btn_with_tooltip(
         .text_color(fg)
         .when(!disabled, |d| {
             d.cursor(CursorStyle::PointingHand)
-                .hover(move |s| s.bg(hover_bg))
+                .hover(move |s| s.bg(hover_bg).border_color(hover_border))
                 .focus_visible(move |s| s.border_3().border_color(focus_border))
                 .on_click(on_click)
         })
@@ -331,7 +363,7 @@ pub fn toggle_pill(
     let focus_border = pal.focus_ring;
     let bg = if selected { pal.accent } else { pal.surface_alt };
     let fg = if selected {
-        if pal.high_contrast {
+        if pal.high_contrast && pal.dark {
             gpui_kit::black()
         } else {
             gpui_kit::white()
