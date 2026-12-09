@@ -57,13 +57,15 @@ Blind Mode is designed from the ground up for screen-reader users, low-vision us
 
 ### Step 1: Download ADMaster
 
-Download the package for your operating system from the [ADMaster Releases page on GitHub](https://github.com/torrq/ADMaster/releases):
+Download the latest release for your operating system directly below (or browse all versions on the [ADMaster Releases page on GitHub](https://github.com/torrq/ADMaster/releases)):
 
-* **Windows (64-bit)**: Extract `admaster-windows-x86_64.zip` and run `admaster.exe`.
-* **macOS (Apple Silicon and Intel)**: Extract `admaster-macos-universal.zip` and open `ADMaster.app`.
-* **Linux (64-bit, glibc 2.28 or newer)**: Extract `admaster-linux-x86_64.tar.gz` and run `./admaster`.
+| Operating System | Architecture / Requirement | Direct Download | How to Run |
+| :--- | :--- | :--- | :--- |
+| **Windows** | 64-bit (`x86_64`) | [Download for Windows (.zip)](https://github.com/torrq/ADMaster/releases/latest/download/admaster-windows-x86_64.zip) | Extract the zip and run `admaster.exe` |
+| **macOS** | Universal (Apple Silicon & Intel, macOS 11+) | [Download for macOS (.zip)](https://github.com/torrq/ADMaster/releases/latest/download/admaster-macos-universal.zip) | Extract the zip and open `ADMaster.app` |
+| **Linux** | 64-bit (`x86_64`, glibc 2.28 or newer) | [Download for Linux (.tar.gz)](https://github.com/torrq/ADMaster/releases/latest/download/admaster-linux-x86_64.tar.gz) | Extract the archive and run `./admaster` |
 
-Each download also includes the standalone `admaster-cli` command-line program for scripting and headless automation.
+Each package includes both the desktop app (`admaster`) and the standalone command-line tool (`admaster-cli`). You can also verify file integrity with [SHA256SUMS.txt](https://github.com/torrq/ADMaster/releases/latest/download/SHA256SUMS.txt).
 
 ### Step 2: Set Up FFmpeg and MKVToolNix in One Click
 
