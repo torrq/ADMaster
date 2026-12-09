@@ -10,9 +10,72 @@ use gpui_kit::accesskit;
 use gpui_kit::assets::IconName;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    div, px, Context, CursorStyle, InteractiveElement as _, IntoElement, ParentElement as _,
-    StatefulInteractiveElement as _, Styled,
+    div, px, rgb, Context, CursorStyle, Hsla, InteractiveElement as _, IntoElement,
+    ParentElement as _, StatefulInteractiveElement as _, Styled,
 };
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BlindIconTone {
+    Header,
+    Movie,
+    Audio,
+    Ready,
+    Waiting,
+    Speak,
+    SpotCheck,
+    Folder,
+    Reset,
+    Danger,
+}
+
+impl BlindIconTone {
+    /// Returns (icon_fg, badge_bg, badge_border) tuned for high visibility on both Dark and Light themes.
+    fn colors(self, dark: bool) -> (Hsla, Hsla, Hsla) {
+        if dark {
+            match self {
+                BlindIconTone::Header => (rgb(0xC4B5FD).into(), rgb(0x2E1065).into(), rgb(0xA78BFA).into()),
+                BlindIconTone::Movie => (rgb(0x7DD3FC).into(), rgb(0x082F49).into(), rgb(0x38BDF8).into()),
+                BlindIconTone::Audio => (rgb(0xF9A8D4).into(), rgb(0x500724).into(), rgb(0xF472B6).into()),
+                BlindIconTone::Ready => (rgb(0x86EFAC).into(), rgb(0x052E16).into(), rgb(0x4ADE80).into()),
+                BlindIconTone::Waiting => (rgb(0xCBD5E1).into(), rgb(0x1E293B).into(), rgb(0x94A3B8).into()),
+                BlindIconTone::Speak => (rgb(0xFDE047).into(), rgb(0x422006).into(), rgb(0xFACC15).into()),
+                BlindIconTone::SpotCheck => (rgb(0x5EEAD4).into(), rgb(0x042F2E).into(), rgb(0x2DD4BF).into()),
+                BlindIconTone::Folder => (rgb(0xFDBA74).into(), rgb(0x431407).into(), rgb(0xFB923C).into()),
+                BlindIconTone::Reset => (rgb(0xD8B4FE).into(), rgb(0x3B0764).into(), rgb(0xC084FC).into()),
+                BlindIconTone::Danger => (rgb(0xFCA5A5).into(), rgb(0x450A0A).into(), rgb(0xF87171).into()),
+            }
+        } else {
+            match self {
+                BlindIconTone::Header => (rgb(0x5B21B6).into(), rgb(0xEDE9FE).into(), rgb(0x6D28D9).into()),
+                BlindIconTone::Movie => (rgb(0x0369A1).into(), rgb(0xE0F2FE).into(), rgb(0x0284C7).into()),
+                BlindIconTone::Audio => (rgb(0xBE185D).into(), rgb(0xFCE7F3).into(), rgb(0xDB2777).into()),
+                BlindIconTone::Ready => (rgb(0x15803D).into(), rgb(0xDCFCE7).into(), rgb(0x16A34A).into()),
+                BlindIconTone::Waiting => (rgb(0x334155).into(), rgb(0xE2E8F0).into(), rgb(0x475569).into()),
+                BlindIconTone::Speak => (rgb(0x92400E).into(), rgb(0xFEF3C7).into(), rgb(0xD97706).into()),
+                BlindIconTone::SpotCheck => (rgb(0x0F766E).into(), rgb(0xCCFBF1).into(), rgb(0x0D9488).into()),
+                BlindIconTone::Folder => (rgb(0xC2410C).into(), rgb(0xFFEDD5).into(), rgb(0xEA580C).into()),
+                BlindIconTone::Reset => (rgb(0x7E22CE).into(), rgb(0xF3E8FF).into(), rgb(0x9333EA).into()),
+                BlindIconTone::Danger => (rgb(0xB91C1C).into(), rgb(0xFEE2E2).into(), rgb(0xDC2626).into()),
+            }
+        }
+    }
+}
+
+fn blind_icon_badge(icon: IconName, tone: BlindIconTone, pal: &AdPalette, scale: f32) -> impl IntoElement {
+    let (fg, bg, border) = tone.colors(pal.dark);
+    div()
+        .w(scaled_px(44.0, scale))
+        .h(scaled_px(44.0, scale))
+        .flex_shrink_0()
+        .rounded(px(10.0))
+        .bg(bg)
+        .border_2()
+        .border_color(border)
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(lucide_icon(icon, 26.0 * scale, fg))
+}
 
 impl AdmasterRoot {
     pub fn render_blind_view(
@@ -64,15 +127,27 @@ impl AdmasterRoot {
                         .gap(scaled_px(8.0, b_scale))
                         .child(
                             div()
-                                .text_size(scaled_px(22.0, b_scale))
-                                .font_weight(gpui_kit::FontWeight::BOLD)
-                                .text_color(pal.text_primary)
-                                .child(format!(
-                                    "[...] Step {} of 4: {} ({}%)",
-                                    stage_idx + 1,
-                                    plain,
-                                    snap.overall_pct
-                                )),
+                                .flex()
+                                .items_center()
+                                .gap(scaled_px(12.0, b_scale))
+                                .child(blind_icon_badge(
+                                    IconName::Activity,
+                                    BlindIconTone::Movie,
+                                    pal,
+                                    b_scale,
+                                ))
+                                .child(
+                                    div()
+                                        .text_size(scaled_px(22.0, b_scale))
+                                        .font_weight(gpui_kit::FontWeight::BOLD)
+                                        .text_color(pal.text_primary)
+                                        .child(format!(
+                                            "Step {} of 4: {} ({}%)",
+                                            stage_idx + 1,
+                                            plain,
+                                            snap.overall_pct
+                                        )),
+                                ),
                         )
                         .child(
                             div()
@@ -87,6 +162,7 @@ impl AdmasterRoot {
                     "Speaks the current stage, percentage, and estimated minutes left",
                     "p",
                     IconName::Volume2,
+                    BlindIconTone::Speak,
                     pal,
                     b_scale,
                     cx.listener(|this, _, _, cx| {
@@ -101,6 +177,7 @@ impl AdmasterRoot {
                     "Stops the active sync job safely",
                     "escape",
                     IconName::Square,
+                    BlindIconTone::Danger,
                     pal,
                     b_scale,
                     cx.listener(|this, _, _, cx| this.cancel_with_blind_confirm(cx)),
@@ -135,16 +212,30 @@ impl AdmasterRoot {
                         .border_color(if warn { pal.warning } else { pal.success })
                         .bg(pal.surface)
                         .focus_visible(move |s| s.border_3().border_color(focus_col))
+                        .flex()
+                        .items_center()
+                        .gap(scaled_px(12.0, b_scale))
+                        .child(blind_icon_badge(
+                            if warn {
+                                IconName::TriangleAlert
+                            } else {
+                                IconName::CircleCheck
+                            },
+                            if warn {
+                                BlindIconTone::Speak
+                            } else {
+                                BlindIconTone::Ready
+                            },
+                            pal,
+                            b_scale,
+                        ))
                         .child(
                             div()
+                                .flex_1()
                                 .text_size(scaled_px(20.0, b_scale))
                                 .font_weight(gpui_kit::FontWeight::BOLD)
                                 .text_color(if warn { pal.warning } else { pal.success })
-                                .child(if warn {
-                                    format!("[!] {}", summary_spoken)
-                                } else {
-                                    format!("[OK] {}", summary_spoken)
-                                }),
+                                .child(summary_spoken),
                         ),
                 )
                 .child(blind_action_btn(
@@ -153,6 +244,7 @@ impl AdmasterRoot {
                     "Speaks the sync verdict, confidence, and saved file count",
                     "r",
                     IconName::Volume2,
+                    BlindIconTone::Speak,
                     pal,
                     b_scale,
                     cx.listener(|this, _, _, cx| {
@@ -167,6 +259,7 @@ impl AdmasterRoot {
                         "Speaks the next spot-check timestamp in hours, minutes, seconds and copies it",
                         "t",
                         IconName::Clock,
+                        BlindIconTone::SpotCheck,
                         pal,
                         b_scale,
                         cx.listener(|this, _, _, cx| {
@@ -182,6 +275,7 @@ impl AdmasterRoot {
                         "Opens the output directory in your file manager",
                         "f",
                         IconName::FolderOpen,
+                        BlindIconTone::Folder,
                         pal,
                         b_scale,
                         move |_, _, _| open_folder_in_file_manager(&dir),
@@ -193,6 +287,7 @@ impl AdmasterRoot {
                     "Clears the finished movie so you can select new files",
                     "",
                     IconName::RefreshCw,
+                    BlindIconTone::Reset,
                     pal,
                     b_scale,
                     cx.listener(|this, _, _, cx| {
@@ -203,19 +298,21 @@ impl AdmasterRoot {
                 ))
                 .into_any_element()
         } else {
+            let has_movie = self.model.explicit_ref.is_some();
+            let has_ad = !self.model.explicit_ads.is_empty();
             let movie_lbl = self
                 .model
                 .explicit_ref
                 .as_ref()
                 .and_then(|p| p.file_name())
                 .and_then(|s| s.to_str())
-                .map(|s| format!("[OK] Movie: {}", s))
+                .map(|s| format!("Movie Ready: {} [O]", s))
                 .unwrap_or_else(|| "1. Choose Movie File [O] (Not chosen)".to_string());
-            let ad_lbl = if self.model.explicit_ads.is_empty() {
+            let ad_lbl = if !has_ad {
                 "2. Choose Audio Description [A] (Not chosen)".to_string()
             } else {
                 format!(
-                    "[OK] AD Track: {} ({} selected) [A]",
+                    "AD Track Ready: {} ({} selected) [A]",
                     self.model.explicit_ads[0].0,
                     self.model.explicit_ads.len()
                 )
@@ -234,12 +331,22 @@ impl AdmasterRoot {
                         .border_2()
                         .border_color(pal.error)
                         .bg(pal.surface)
+                        .flex()
+                        .items_center()
+                        .gap(scaled_px(12.0, b_scale))
+                        .child(blind_icon_badge(
+                            IconName::CircleX,
+                            BlindIconTone::Danger,
+                            pal,
+                            b_scale,
+                        ))
                         .child(
                             div()
+                                .flex_1()
                                 .text_size(scaled_px(18.0, b_scale))
                                 .font_weight(gpui_kit::FontWeight::BOLD)
                                 .text_color(pal.error)
-                                .child(format!("[X] {} -- {}", err, hint)),
+                                .child(format!("{} -- {}", err, hint)),
                         ),
                 )
             } else {
@@ -256,7 +363,8 @@ impl AdmasterRoot {
                     movie_lbl,
                     "Opens file chooser for reference movie. Auto-detects matching AD track in the same folder.",
                     "o",
-                    IconName::Film,
+                    if has_movie { IconName::CircleCheck } else { IconName::Film },
+                    if has_movie { BlindIconTone::Ready } else { BlindIconTone::Movie },
                     pal,
                     b_scale,
                     cx.listener(|this, _, _, cx| this.pick_reference_file(true, cx)),
@@ -266,7 +374,8 @@ impl AdmasterRoot {
                     ad_lbl,
                     "Opens file chooser for Audio Description file.",
                     "a",
-                    IconName::AudioLines,
+                    if has_ad { IconName::CircleCheck } else { IconName::AudioLines },
+                    if has_ad { BlindIconTone::Ready } else { BlindIconTone::Audio },
                     pal,
                     b_scale,
                     cx.listener(|this, _, _, cx| this.pick_ad_files(cx)),
@@ -274,13 +383,14 @@ impl AdmasterRoot {
                 .child(blind_action_btn(
                     "blind-start",
                     if can_start {
-                        "[OK] 3. Start Sync Now [S]"
+                        "3. Start Sync Now [S]"
                     } else {
                         "3. Start Sync [S] (Waiting for Movie & AD)"
                     },
                     "Begins aligning and rendering the Audio Description track.",
                     "s",
                     IconName::Play,
+                    if can_start { BlindIconTone::Ready } else { BlindIconTone::Waiting },
                     pal,
                     b_scale,
                     cx.listener(|this, _, _, cx| this.start_sync_with_announce(cx)),
@@ -304,6 +414,7 @@ impl AdmasterRoot {
                     .child(
                         div()
                             .flex()
+                            .flex_wrap()
                             .items_center()
                             .justify_between()
                             .gap(scaled_px(10.0, b_scale))
@@ -316,11 +427,12 @@ impl AdmasterRoot {
                                 div()
                                     .flex()
                                     .items_center()
-                                    .gap(scaled_px(10.0, b_scale))
-                                    .child(lucide_icon(
+                                    .gap(scaled_px(12.0, b_scale))
+                                    .child(blind_icon_badge(
                                         IconName::Accessibility,
-                                        26.0 * b_scale,
-                                        pal.accent,
+                                        BlindIconTone::Header,
+                                        pal,
+                                        b_scale,
                                     ))
                                     .child(
                                         div()
@@ -330,12 +442,13 @@ impl AdmasterRoot {
                                             .child("ADMaster Blind Mode"),
                                     ),
                             )
-                            .child(blind_action_btn(
+                            .child(blind_compact_btn(
                                 "blind-help-btn",
                                 "Help [F1]",
                                 "Speaks all Blind mode keyboard shortcuts aloud",
                                 "f1",
                                 IconName::Volume2,
+                                BlindIconTone::Speak,
                                 pal,
                                 b_scale,
                                 cx.listener(|this, _, _, cx| {
@@ -395,6 +508,7 @@ fn blind_action_btn(
     desc: &str,
     shortcut: &str,
     icon: IconName,
+    tone: BlindIconTone,
     pal: &AdPalette,
     scale: f32,
     on_click: impl Fn(&gpui_kit::ClickEvent, &mut gpui_kit::Window, &mut gpui_kit::App) + 'static,
@@ -402,6 +516,7 @@ fn blind_action_btn(
     let text: String = label.into();
     let foc = pal.focus_ring;
     let hov = pal.surface_alt;
+    let (_, _, accent_border) = tone.colors(pal.dark);
     div()
         .id(id)
         .role(accesskit::Role::Button)
@@ -413,7 +528,7 @@ fn blind_action_btn(
         .p(scaled_px(14.0, scale))
         .rounded(px(10.0))
         .border_2()
-        .border_color(pal.border)
+        .border_color(accent_border)
         .bg(pal.surface)
         .cursor(CursorStyle::PointingHand)
         .hover(move |s| s.bg(hov))
@@ -421,13 +536,60 @@ fn blind_action_btn(
         .on_click(on_click)
         .flex()
         .items_center()
-        .gap(scaled_px(12.0, scale))
-        .child(lucide_icon(icon, 24.0 * scale, pal.accent))
+        .gap(scaled_px(14.0, scale))
+        .child(blind_icon_badge(icon, tone, pal, scale))
         .child(
             div()
+                .flex_1()
                 .text_size(scaled_px(18.0, scale))
                 .font_weight(gpui_kit::FontWeight::BOLD)
                 .text_color(pal.text_primary)
+                .child(text),
+        )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn blind_compact_btn(
+    id: &'static str,
+    label: impl Into<String>,
+    desc: &str,
+    shortcut: &str,
+    icon: IconName,
+    tone: BlindIconTone,
+    pal: &AdPalette,
+    scale: f32,
+    on_click: impl Fn(&gpui_kit::ClickEvent, &mut gpui_kit::Window, &mut gpui_kit::App) + 'static,
+) -> impl IntoElement {
+    let text: String = label.into();
+    let foc = pal.focus_ring;
+    let hov = pal.surface_alt;
+    let (fg, bg, border) = tone.colors(pal.dark);
+    div()
+        .id(id)
+        .role(accesskit::Role::Button)
+        .aria_label(text.clone())
+        .aria_description(desc.to_string())
+        .when(!shortcut.is_empty(), |d| d.aria_keyshortcuts(shortcut.to_string()))
+        .focusable()
+        .px(scaled_px(14.0, scale))
+        .py(scaled_px(10.0, scale))
+        .rounded(px(10.0))
+        .border_2()
+        .border_color(border)
+        .bg(bg)
+        .cursor(CursorStyle::PointingHand)
+        .hover(move |s| s.bg(hov))
+        .focus_visible(move |s| s.border_3().border_color(foc))
+        .on_click(on_click)
+        .flex()
+        .items_center()
+        .gap(scaled_px(10.0, scale))
+        .child(lucide_icon(icon, 22.0 * scale, fg))
+        .child(
+            div()
+                .text_size(scaled_px(16.0, scale))
+                .font_weight(gpui_kit::FontWeight::BOLD)
+                .text_color(fg)
                 .child(text),
         )
 }

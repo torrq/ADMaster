@@ -12,9 +12,76 @@ use gpui_kit::component::progress::ProgressCircle;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    div, px, Context, CursorStyle, InteractiveElement as _, IntoElement, ParentElement as _,
-    StatefulInteractiveElement as _, Styled,
+    div, px, rgb, Context, CursorStyle, Hsla, InteractiveElement as _, IntoElement,
+    ParentElement as _, StatefulInteractiveElement as _, Styled,
 };
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SimpleIconTone {
+    Movie,
+    Audio,
+    Ready,
+    NightMode,
+    MkvMerge,
+    SpotCheck,
+    Folder,
+    PlayResult,
+    Reset,
+}
+
+impl SimpleIconTone {
+    /// Returns (icon_fg, badge_bg, badge_border) tuned cleanly for both Dark and Light themes.
+    fn colors(self, dark: bool) -> (Hsla, Hsla, Hsla) {
+        if dark {
+            match self {
+                SimpleIconTone::Movie => (rgb(0x7DD3FC).into(), rgb(0x0C2D48).into(), rgb(0x38BDF8).into()),
+                SimpleIconTone::Audio => (rgb(0xF9A8D4).into(), rgb(0x4A1230).into(), rgb(0xF472B6).into()),
+                SimpleIconTone::Ready => (rgb(0x86EFAC).into(), rgb(0x0B321E).into(), rgb(0x22C55E).into()),
+                SimpleIconTone::NightMode => (rgb(0xC4B5FD).into(), rgb(0x27174F).into(), rgb(0xA78BFA).into()),
+                SimpleIconTone::MkvMerge => (rgb(0xFDBA74).into(), rgb(0x431E09).into(), rgb(0xFB923C).into()),
+                SimpleIconTone::SpotCheck => (rgb(0x5EEAD4).into(), rgb(0x0B3332).into(), rgb(0x2DD4BF).into()),
+                SimpleIconTone::Folder => (rgb(0xFDBA74).into(), rgb(0x431E09).into(), rgb(0xFB923C).into()),
+                SimpleIconTone::PlayResult => (rgb(0x7DD3FC).into(), rgb(0x0C2D48).into(), rgb(0x38BDF8).into()),
+                SimpleIconTone::Reset => (rgb(0xD8B4FE).into(), rgb(0x33144D).into(), rgb(0xC084FC).into()),
+            }
+        } else {
+            match self {
+                SimpleIconTone::Movie => (rgb(0x0369A1).into(), rgb(0xE0F2FE).into(), rgb(0x38BDF8).into()),
+                SimpleIconTone::Audio => (rgb(0xBE185D).into(), rgb(0xFCE7F3).into(), rgb(0xF472B6).into()),
+                SimpleIconTone::Ready => (rgb(0x15803D).into(), rgb(0xDCFCE7).into(), rgb(0x4ADE80).into()),
+                SimpleIconTone::NightMode => (rgb(0x5B21B6).into(), rgb(0xEDE9FE).into(), rgb(0xA78BFA).into()),
+                SimpleIconTone::MkvMerge => (rgb(0xC2410C).into(), rgb(0xFFEDD5).into(), rgb(0xFB923C).into()),
+                SimpleIconTone::SpotCheck => (rgb(0x0F766E).into(), rgb(0xCCFBF1).into(), rgb(0x2DD4BF).into()),
+                SimpleIconTone::Folder => (rgb(0xC2410C).into(), rgb(0xFFEDD5).into(), rgb(0xFB923C).into()),
+                SimpleIconTone::PlayResult => (rgb(0x0369A1).into(), rgb(0xE0F2FE).into(), rgb(0x38BDF8).into()),
+                SimpleIconTone::Reset => (rgb(0x7E22CE).into(), rgb(0xF3E8FF).into(), rgb(0xC084FC).into()),
+            }
+        }
+    }
+}
+
+fn simple_icon_badge(
+    icon: IconName,
+    tone: SimpleIconTone,
+    box_px: f32,
+    icon_px: f32,
+    pal: &AdPalette,
+    scale: f32,
+) -> impl IntoElement {
+    let (fg, bg, border) = tone.colors(pal.dark);
+    div()
+        .w(scaled_px(box_px, scale))
+        .h(scaled_px(box_px, scale))
+        .flex_shrink_0()
+        .rounded(px((box_px * 0.24).clamp(8.0, 14.0)))
+        .bg(bg)
+        .border_1()
+        .border_color(border)
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(lucide_icon(icon, icon_px * scale, fg))
+}
 
 impl AdmasterRoot {
     pub fn render_simple_view(
@@ -123,6 +190,7 @@ impl AdmasterRoot {
                     .unwrap_or_else(|| "Tap here or drop your movie file (.mkv, .mp4)".to_string()),
                 movie_chosen.is_some(),
                 IconName::Film,
+                SimpleIconTone::Movie,
                 pal,
                 scale,
                 cx.listener(|this, _, _, cx| this.pick_reference_file(true, cx)),
@@ -136,6 +204,7 @@ impl AdmasterRoot {
                     .unwrap_or_else(|| "Tap here or drop the AD audio track (.mp3, .m4a, .flac)".to_string()),
                 ad_chosen.is_some(),
                 IconName::AudioLines,
+                SimpleIconTone::Audio,
                 pal,
                 scale,
                 cx.listener(|this, _, _, cx| this.pick_ad_files(cx)),
@@ -156,7 +225,14 @@ impl AdmasterRoot {
                             .flex()
                             .items_center()
                             .gap(scaled_px(12.0, scale))
-                            .child(lucide_icon(IconName::Moon, 26.0 * scale, pal.accent))
+                            .child(simple_icon_badge(
+                                IconName::Moon,
+                                SimpleIconTone::NightMode,
+                                44.0,
+                                24.0,
+                                pal,
+                                scale,
+                            ))
                             .child(
                                 div()
                                     .flex()
@@ -203,7 +279,14 @@ impl AdmasterRoot {
                             .flex()
                             .items_center()
                             .gap(scaled_px(12.0, scale))
-                            .child(lucide_icon(IconName::Film, 26.0 * scale, pal.accent))
+                            .child(simple_icon_badge(
+                                IconName::FilePlay,
+                                SimpleIconTone::MkvMerge,
+                                44.0,
+                                24.0,
+                                pal,
+                                scale,
+                            ))
                             .child(
                                 div()
                                     .flex()
@@ -244,14 +327,26 @@ impl AdmasterRoot {
                     .w_full()
                     .rounded(px(14.0))
                     .border_2()
-                    .border_color(if can_start { pal.accent } else { pal.border })
-                    .bg(if can_start { pal.accent } else { pal.surface_alt })
+                    .border_color(if can_start { pal.success } else { pal.border })
+                    .bg(if can_start {
+                        if pal.dark {
+                            rgb(0x16A34A).into()
+                        } else {
+                            rgb(0x15803D).into()
+                        }
+                    } else {
+                        pal.surface_alt
+                    })
                     .flex()
                     .items_center()
                     .justify_center()
                     .gap(scaled_px(14.0, scale))
                     .when(can_start, |d| {
-                        let hov = pal.accent_hover;
+                        let hov: Hsla = if pal.dark {
+                            rgb(0x22C55E).into()
+                        } else {
+                            rgb(0x16A34A).into()
+                        };
                         let foc = pal.focus_ring;
                         d.cursor(CursorStyle::PointingHand)
                             .hover(move |s| s.bg(hov))
@@ -414,13 +509,13 @@ impl AdmasterRoot {
                 .unwrap_or(false);
         let banner_col = if needs_check { pal.warning } else { pal.success };
         let banner_txt = if spots.is_empty() && !needs_check {
-            "[OK] Ready".to_string()
+            "Ready!".to_string()
         } else if spots.is_empty() {
-            "[!] Ready -- quick listen check recommended".to_string()
+            "Ready -- quick listen check recommended".to_string()
         } else if spots.len() == 1 {
-            "[!] Ready -- please spot-check 1 moment".to_string()
+            "Ready -- please spot-check 1 moment".to_string()
         } else {
-            format!("[!] Ready -- please spot-check {} moments", spots.len())
+            format!("Ready -- please spot-check {} moments", spots.len())
         };
 
         let out_dir = rep.out_dir.clone();
@@ -454,6 +549,14 @@ impl AdmasterRoot {
                             .flex()
                             .items_center()
                             .gap(scaled_px(10.0, scale))
+                            .child(simple_icon_badge(
+                                IconName::Clock,
+                                SimpleIconTone::SpotCheck,
+                                32.0,
+                                18.0,
+                                pal,
+                                scale,
+                            ))
                             .child(badge_pill(sp.timestamp.clone(), pal.well, pal.text_primary, scale * 1.15))
                             .child(
                                 div()
@@ -505,7 +608,8 @@ impl AdmasterRoot {
                     )
                     .child(
                         div()
-                            .text_size(scaled_px(14.0, scale))
+                            .font_family(self.model.config.log_font_family.clone())
+                            .text_size(scaled_px(13.0, scale))
                             .text_color(pal.text_secondary)
                             .child(format!("Saved in {}", out_dir.display())),
                     ),
@@ -516,50 +620,83 @@ impl AdmasterRoot {
                     .flex()
                     .flex_wrap()
                     .gap(scaled_px(12.0, scale))
-                    .child(
-                        div().flex_1().min_w(scaled_px(200.0, scale)).child(action_btn(
-                            "simple-open-folder",
-                            "Open Folder",
-                            Some(IconName::FolderOpen),
-                            BtnKind::Primary,
-                            false,
-                            pal,
-                            scale * 1.25,
-                            move |_, _, _| open_folder_in_file_manager(&out_dir),
-                        )),
-                    )
+                    .child(simple_done_btn(
+                        "simple-open-folder",
+                        "Open Folder",
+                        IconName::FolderOpen,
+                        SimpleIconTone::Folder,
+                        pal,
+                        scale,
+                        move |_, _, _| open_folder_in_file_manager(&out_dir),
+                    ))
                     .when_some(play_target, |d, pf| {
-                        d.child(
-                            div().flex_1().min_w(scaled_px(200.0, scale)).child(action_btn(
-                                "simple-play-result",
-                                "Play Result",
-                                Some(IconName::Play),
-                                BtnKind::Secondary,
-                                false,
-                                pal,
-                                scale * 1.25,
-                                move |_, _, _| open_file_in_default_player(&pf),
-                            )),
-                        )
-                    })
-                    .child(
-                        div().flex_1().min_w(scaled_px(200.0, scale)).child(action_btn(
-                            "simple-sync-another",
-                            "Sync Another Movie",
-                            Some(IconName::RefreshCw),
-                            BtnKind::Secondary,
-                            false,
+                        d.child(simple_done_btn(
+                            "simple-play-result",
+                            "Play Result",
+                            IconName::Play,
+                            SimpleIconTone::PlayResult,
                             pal,
-                            scale * 1.25,
-                            cx.listener(|this, _, _, cx| {
-                                this.model.clear_staging();
-                                cx.notify();
-                            }),
-                        )),
-                    ),
+                            scale,
+                            move |_, _, _| open_file_in_default_player(&pf),
+                        ))
+                    })
+                    .child(simple_done_btn(
+                        "simple-sync-another",
+                        "Sync Another Movie",
+                        IconName::RefreshCw,
+                        SimpleIconTone::Reset,
+                        pal,
+                        scale,
+                        cx.listener(|this, _, _, cx| {
+                            this.model.clear_staging();
+                            cx.notify();
+                        }),
+                    )),
             )
             .into_any_element()
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn simple_done_btn(
+    id: &'static str,
+    label: &'static str,
+    icon: IconName,
+    tone: SimpleIconTone,
+    pal: &AdPalette,
+    scale: f32,
+    on_click: impl Fn(&gpui_kit::ClickEvent, &mut gpui_kit::Window, &mut gpui_kit::App) + 'static,
+) -> impl IntoElement {
+    let (_, _, accent_border) = tone.colors(pal.dark);
+    let hov = pal.surface_alt;
+    let foc = pal.focus_ring;
+    div()
+        .id(id)
+        .role(accesskit::Role::Button)
+        .aria_label(label)
+        .focusable()
+        .flex_1()
+        .min_w(scaled_px(200.0, scale))
+        .p(scaled_px(12.0, scale))
+        .rounded(px(12.0))
+        .border_2()
+        .border_color(accent_border)
+        .bg(pal.surface)
+        .cursor(CursorStyle::PointingHand)
+        .hover(move |s| s.bg(hov))
+        .focus_visible(move |s| s.border_3().border_color(foc))
+        .on_click(on_click)
+        .flex()
+        .items_center()
+        .gap(scaled_px(10.0, scale))
+        .child(simple_icon_badge(icon, tone, 36.0, 20.0, pal, scale))
+        .child(
+            div()
+                .text_size(scaled_px(15.0, scale))
+                .font_weight(gpui_kit::FontWeight::BOLD)
+                .text_color(pal.text_primary)
+                .child(label),
+        )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -569,11 +706,14 @@ fn simple_big_tile(
     subtitle: String,
     ready: bool,
     icon: IconName,
+    tone: SimpleIconTone,
     pal: &AdPalette,
     scale: f32,
     on_click: impl Fn(&gpui_kit::ClickEvent, &mut gpui_kit::Window, &mut gpui_kit::App) + 'static,
 ) -> impl IntoElement {
-    let border = if ready { pal.success } else { pal.border };
+    let active_tone = if ready { SimpleIconTone::Ready } else { tone };
+    let (_, _, accent_border) = active_tone.colors(pal.dark);
+    let border = if ready { pal.success } else { accent_border };
     let foc = pal.focus_ring;
     let hov = pal.surface_alt;
     div()
@@ -595,10 +735,13 @@ fn simple_big_tile(
         .flex()
         .items_center()
         .gap(scaled_px(16.0, scale))
-        .child(lucide_icon(
-            icon,
-            44.0 * scale,
-            if ready { pal.success } else { pal.accent },
+        .child(simple_icon_badge(
+            if ready { IconName::CircleCheck } else { icon },
+            active_tone,
+            56.0,
+            30.0,
+            pal,
+            scale,
         ))
         .child(
             div()

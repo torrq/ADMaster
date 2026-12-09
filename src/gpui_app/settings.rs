@@ -1,7 +1,10 @@
 use super::assets::{app_logo_svg, lucide_icon};
 use super::speech::{EarconKind, SpeechPriority};
 use super::theme::{scaled_px, AdPalette, Breakpoint};
-use super::ui_widgets::{action_btn, badge_pill, section_card, toggle_pill, BtnKind};
+use super::ui_widgets::{
+    action_btn, action_btn_with_tooltip, badge_pill, format_icon_square, section_card, toggle_pill,
+    BtnKind,
+};
 use super::AdmasterRoot;
 use admaster::config::{
     default_log_font_family, AppConfig, OutputFormat, PalMode, SpeechVerbosity, SyncMode,
@@ -9,15 +12,16 @@ use admaster::config::{
     DEFAULT_LOG_FILENAME_PATTERN, DEFAULT_MKV_AD_TRACK_PATTERN, DEFAULT_WINDOW_HEIGHT,
     DEFAULT_WINDOW_WIDTH, SURROUND_BITRATE_OPTIONS,
 };
-use admaster::media::ToolPaths;
+use admaster::media::{tool_install_dir, ToolBundle, ToolPaths};
 use admaster::ui_model::{reveal_in_file_manager, AboutTab, ActiveView, SettingsSection};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::Input;
 use gpui_kit::component::switch::Switch;
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    div, px, rgb, AnyElement, Context, ElementId, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, StatefulInteractiveElement as _, Styled,
+    div, px, rgb, AnyElement, Context, CursorStyle, ElementId, Hsla, InteractiveElement as _,
+    IntoElement, ParentElement as _, StatefulInteractiveElement as _, Styled,
 };
 use std::path::Path;
 
@@ -79,21 +83,69 @@ impl AdmasterRoot {
             ));
         }
 
-        nav = nav.child(
-            div().pt(scaled_px(6.0, scale)).child(action_btn(
-                "set-back-workspace",
-                "Back to Workspace",
-                Some(IconName::ArrowLeft),
-                BtnKind::Ghost,
-                false,
-                pal,
-                scale,
-                cx.listener(|this, _, _, cx| {
-                    this.model.active_view = ActiveView::Workspace;
-                    cx.notify();
-                }),
-            )),
-        );
+        let reset_armed = self
+            .reset_defaults_armed_at
+            .map(|t| t.elapsed() < std::time::Duration::from_secs(5))
+            .unwrap_or(false);
+
+        nav = nav
+            .child(
+                div()
+                    .pt(scaled_px(8.0, scale))
+                    .child(div().w_full().h(px(1.0)).bg(pal.border)),
+            )
+            .child(
+                div().pt(scaled_px(4.0, scale)).child(action_btn_with_tooltip(
+                    "set-reset-defaults",
+                    if reset_armed {
+                        "Confirm Reset?"
+                    } else {
+                        "Reset to Defaults"
+                    },
+                    if reset_armed {
+                        "Click again within 5 seconds to reset all settings to factory defaults"
+                    } else {
+                        "Restores all ADMaster settings, naming patterns, and 1200x900 window defaults"
+                    },
+                    Some(IconName::RefreshCw),
+                    if reset_armed {
+                        BtnKind::Danger
+                    } else {
+                        BtnKind::Secondary
+                    },
+                    false,
+                    pal,
+                    scale,
+                    cx.listener(|this, _, window, cx| {
+                        let confirmed = this
+                            .reset_defaults_armed_at
+                            .map(|t| t.elapsed() < std::time::Duration::from_secs(5))
+                            .unwrap_or(false);
+                        if confirmed {
+                            this.reset_all_settings_to_defaults(window, cx);
+                        } else {
+                            this.reset_defaults_armed_at = Some(std::time::Instant::now());
+                            cx.notify();
+                        }
+                    }),
+                )),
+            )
+            .child(
+                div().pt(scaled_px(4.0, scale)).child(action_btn(
+                    "set-back-workspace",
+                    "Back to Workspace",
+                    Some(IconName::ArrowLeft),
+                    BtnKind::Ghost,
+                    false,
+                    pal,
+                    scale,
+                    cx.listener(|this, _, _, cx| {
+                        this.reset_defaults_armed_at = None;
+                        this.model.active_view = ActiveView::Workspace;
+                        cx.notify();
+                    }),
+                )),
+            );
 
         let body = match cur {
             SettingsSection::Alignment => self.render_settings_alignment(pal, scale, cx).into_any_element(),
@@ -535,6 +587,143 @@ impl AdmasterRoot {
             )
         };
 
+        let fmt_groups: &[(&str, &[OutputFormat])] = &[
+            (
+                "LOSSY",
+                &[
+                    OutputFormat::M4a,
+                    OutputFormat::Opus,
+                    OutputFormat::Mp3,
+                    OutputFormat::Ac3,
+                    OutputFormat::Eac3,
+                ],
+            ),
+            (
+                "LOSSLESS",
+                &[OutputFormat::Flac, OutputFormat::Wav, OutputFormat::W64],
+            ),
+        ];
+        let mut fmt_selector = div()
+            .flex()
+            .flex_col()
+            .gap(scaled_px(8.0, scale))
+            .p(scaled_px(10.0, scale))
+            .rounded(px(8.0))
+            .bg(pal.surface_alt)
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(scaled_px(2.0, scale))
+                    .child(
+                        div()
+                            .text_size(scaled_px(12.5, scale))
+                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                            .text_color(pal.text_primary)
+                            .child("Container & Codec"),
+                    )
+                    .child(
+                        div()
+                            .text_size(scaled_px(11.0, scale))
+                            .text_color(pal.text_muted)
+                            .child("Default: AAC (.m4a). Lossless options (FLAC, WAV, W64) bypass compression."),
+                    ),
+            );
+        for (gi, &(group_lbl, fmts)) in fmt_groups.iter().enumerate() {
+            let mut row = div()
+                .w_full()
+                .flex()
+                .flex_wrap()
+                .gap(scaled_px(8.0, scale));
+            for (fi, &fmt) in fmts.iter().enumerate() {
+                let selected = cur_fmt == fmt;
+                let tip = if fmt.is_lossless() {
+                    fmt.label().to_string()
+                } else {
+                    format!(
+                        "{} (default {}k stereo)",
+                        fmt.label(),
+                        fmt.default_bitrate_kbps()
+                    )
+                };
+                let subtitle = match fmt {
+                    OutputFormat::M4a => ".m4a * AAC",
+                    OutputFormat::Opus => ".opus * Opus",
+                    OutputFormat::Mp3 => ".mp3 * LAME",
+                    OutputFormat::Ac3 => ".ac3 * Dolby",
+                    OutputFormat::Eac3 => ".eac3 * DD+",
+                    OutputFormat::Flac => ".flac * Lossless",
+                    OutputFormat::Wav => ".wav * 16-bit PCM",
+                    OutputFormat::W64 => ".w64 * 64-bit PCM",
+                };
+                row = row.child(
+                    div()
+                        .id(("d-fmt-card", gi * 16 + fi))
+                        .flex_1()
+                        .min_w(scaled_px(118.0, scale))
+                        .flex()
+                        .items_center()
+                        .gap(scaled_px(9.0, scale))
+                        .px(scaled_px(10.0, scale))
+                        .py(scaled_px(8.0, scale))
+                        .rounded(px(8.0))
+                        .border_1()
+                        .border_color(if selected { pal.accent } else { pal.border })
+                        .bg(if selected {
+                            pal.accent.opacity(0.16)
+                        } else {
+                            pal.surface
+                        })
+                        .cursor(CursorStyle::PointingHand)
+                        .hover(|s| s.border_color(pal.accent))
+                        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.model.config.set_output_format(fmt);
+                            let _ = this.model.config.save();
+                            cx.notify();
+                        }))
+                        .child(format_icon_square(fmt, 30.0 * scale, pal))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .min_w_0()
+                                .flex_1()
+                                .child(
+                                    div()
+                                        .text_size(scaled_px(12.0, scale))
+                                        .font_weight(gpui_kit::FontWeight::BOLD)
+                                        .text_color(pal.text_primary)
+                                        .truncate()
+                                        .child(fmt.short_name().to_ascii_uppercase()),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(scaled_px(10.0, scale))
+                                        .text_color(pal.text_muted)
+                                        .truncate()
+                                        .child(subtitle),
+                                ),
+                        ),
+                );
+            }
+            fmt_selector = fmt_selector.child(
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .gap(scaled_px(5.0, scale))
+                    .child(
+                        div()
+                            .text_size(scaled_px(10.0, scale))
+                            .font_weight(gpui_kit::FontWeight::BOLD)
+                            .text_color(pal.text_muted)
+                            .child(group_lbl),
+                    )
+                    .child(row),
+            );
+        }
+
         let format_card = section_card(
             pal,
             scale,
@@ -544,32 +733,7 @@ impl AdmasterRoot {
                 .flex()
                 .flex_col()
                 .gap(scaled_px(10.0, scale))
-                .child(setting_pills_row(
-                    "Container & Codec",
-                    "Default: AAC (.m4a). Lossless options (WAV, W64, FLAC) bypass compression.",
-                    OutputFormat::all()
-                        .iter()
-                        .copied()
-                        .enumerate()
-                        .map(|(i, fmt)| {
-                            toggle_pill(
-                                ("d-fmt", i),
-                                fmt.short_name(),
-                                cur_fmt == fmt,
-                                pal,
-                                scale,
-                                cx.listener(move |this, _, _, cx| {
-                                    this.model.config.set_output_format(fmt);
-                                    let _ = this.model.config.save();
-                                    cx.notify();
-                                }),
-                            )
-                            .into_any_element()
-                        })
-                        .collect(),
-                    pal,
-                    scale,
-                ))
+                .child(fmt_selector)
                 .when(!cur_fmt.is_lossless(), |d| {
                     d.child(setting_pills_row(
                         "Stereo Output Bitrate",
@@ -638,6 +802,7 @@ impl AdmasterRoot {
                         .gap(scaled_px(8.0, scale))
                         .child(
                             div()
+                                .font_family(self.model.config.log_font_family.clone())
                                 .text_size(scaled_px(11.5, scale))
                                 .text_color(pal.accent)
                                 .child(format!("Output preview: {}", sample_stereo)),
@@ -1014,18 +1179,18 @@ impl AdmasterRoot {
             ("MKV Name", "{mkv}-AD{ad_tag} ({variant})"),
             ("AD Name Only", "{ad} ({variant})"),
         ];
-        let ad_tokens = [
-            "{title}",
-            "{mkv}",
-            "{ad}",
-            "{ad_tag}",
-            "{variant}",
-            "{codec}",
-            "{bitrate}",
-            "{channels}",
-            "{method}",
-            "{speed}",
-            "{date}",
+        let ad_tokens: &[(&str, &str)] = &[
+            ("{title}", "Movie title, e.g. 'Example Movie (2025)'"),
+            ("{mkv}", "Original movie filename without extension, e.g. 'Example.Movie.2025.1080p'"),
+            ("{ad}", "AD track label from Step 2, e.g. 'Narrator'"),
+            ("{ad_tag}", "Bracketed AD label only when syncing 2+ tracks, e.g. ' [Narrator]'"),
+            ("{variant}", "Mix variant name: 'Stereo' or 'Night Mode'"),
+            ("{codec}", "Selected audio codec, e.g. 'AAC', 'FLAC', 'AC3', 'Opus'"),
+            ("{bitrate}", "Selected bitrate or lossless tag, e.g. '256k' or 'Lossless'"),
+            ("{channels}", "Output channel layout, e.g. '2.0'"),
+            ("{method}", "Sync method used: 'corr' (single offset) or 'warp' (time-warp)"),
+            ("{speed}", "Detected speed transfer: '1.0x' or 'PAL'"),
+            ("{date}", "Current date in YYYY-MM-DD format"),
         ];
         let cur_ad_pat = self.model.config.ad_filename_pattern.trim().to_string();
         let ad_pat_input = self.inputs.ad_pattern.clone();
@@ -1105,10 +1270,11 @@ impl AdmasterRoot {
                                 .text_color(pal.text_muted)
                                 .child("Insert token:"),
                         )
-                        .children(ad_tokens.iter().enumerate().map(|(i, &tok)| {
-                            action_btn(
+                        .children(ad_tokens.iter().enumerate().map(|(i, &(tok, tip))| {
+                            action_btn_with_tooltip(
                                 ("ad-tok", i),
                                 tok,
+                                tip,
                                 None,
                                 BtnKind::Secondary,
                                 false,
@@ -1140,6 +1306,7 @@ impl AdmasterRoot {
                         .flex()
                         .flex_col()
                         .gap(scaled_px(2.0, scale))
+                        .font_family(self.model.config.log_font_family.clone())
                         .child(
                             div()
                                 .text_size(scaled_px(11.5, scale))
@@ -1159,19 +1326,38 @@ impl AdmasterRoot {
         );
 
         let mkv_ad_presets: &[(&str, &str)] = &[
-            ("Default", "AD, Stereo{tag_paren}"),
+            ("Default", "AD, {channels}{tag_paren}"),
             ("Short", "AD{tag_paren}"),
-            ("Full", "Audio Description, Stereo{tag_paren}"),
-            ("With Label", "AD, Stereo ({label})"),
+            ("Full", "Audio Description, {channels}{tag_paren}"),
+            ("With Label", "AD, {channels} ({label})"),
         ];
-        let mkv_ad_tokens = [
-            "{tag_paren}",
-            "{tag}",
-            "{country}",
-            "{new}",
-            "{num}",
-            "{index}",
-            "{label}",
+        let mkv_ad_tokens: &[(&str, &str)] = &[
+            (
+                "{channels}",
+                "Detected channel layout: 'Mono', 'Stereo', 'Surround 5.1', 'Surround 7.1', etc.",
+            ),
+            (
+                "{tag_paren}",
+                "Auto region/new/number in parentheses when present: ' (US)', ' (UK New)', ' (US 1)', ' (1)', or blank",
+            ),
+            (
+                "{tag}",
+                "Auto region/new/number without parentheses: 'US', 'UK New', 'US 1', '1', or blank",
+            ),
+            (
+                "{country}",
+                "Detected region from track name: 'US', 'UK', or blank",
+            ),
+            (
+                "{new}",
+                "Outputs 'New' when track name includes New / New Description, otherwise blank",
+            ),
+            (
+                "{num}",
+                "Duplicate counter ('1', '2', ...) when multiple tracks share a region or have none, otherwise blank",
+            ),
+            ("{index}", "Track position number (always present): '1', '2', '3', ..."),
+            ("{label}", "Your track label from Step 2, e.g. 'Movie US AD'"),
         ];
         let cur_mkv_pat = self.model.config.mkv_ad_track_pattern.trim().to_string();
         let mkv_pat_input = self.inputs.mkv_ad_pattern.clone();
@@ -1195,6 +1381,15 @@ impl AdmasterRoot {
         let p_multi_plain = self.model.config.resolve_ad_mkv_track_names(&[
             ("Narrator A".to_string(), "Movie_AD_A".to_string()),
             ("Narrator B".to_string(), "Movie_AD_B".to_string()),
+        ]);
+        let p_mono = self.model.config.resolve_ad_mkv_track_names_with_channels(&[(
+            "Movie Mono".to_string(),
+            "Movie.AD".to_string(),
+            1,
+        )]);
+        let p_surr_51 = self.model.config.resolve_ad_mkv_track_names_with_channels(&[
+            ("Movie US 5.1".to_string(), "Movie.US.5.1".to_string(), 6),
+            ("Movie UK 7.1".to_string(), "Movie.UK.7.1".to_string(), 8),
         ]);
 
         let mkv_tag_card = section_card(
@@ -1272,10 +1467,11 @@ impl AdmasterRoot {
                                 .text_color(pal.text_muted)
                                 .child("Insert token:"),
                         )
-                        .children(mkv_ad_tokens.iter().enumerate().map(|(i, &tok)| {
-                            action_btn(
+                        .children(mkv_ad_tokens.iter().enumerate().map(|(i, &(tok, tip))| {
+                            action_btn_with_tooltip(
                                 ("mkv-tok", i),
                                 tok,
+                                tip,
                                 None,
                                 BtnKind::Secondary,
                                 false,
@@ -1307,6 +1503,7 @@ impl AdmasterRoot {
                         .flex()
                         .flex_col()
                         .gap(scaled_px(3.0, scale))
+                        .font_family(self.model.config.log_font_family.clone())
                         .text_size(scaled_px(11.5, scale))
                         .child(
                             div()
@@ -1329,6 +1526,14 @@ impl AdmasterRoot {
                                 .child(format!(
                                     "No US/UK:  {}   |   Multiple:  {}  |  {}",
                                     p_single_plain[0], p_multi_plain[0], p_multi_plain[1]
+                                )),
+                        )
+                        .child(
+                            div()
+                                .text_color(pal.text_secondary)
+                                .child(format!(
+                                    "Mono / 5.1 / 7.1:  {}  |  {}  |  {}",
+                                    p_mono[0], p_surr_51[0], p_surr_51[1]
                                 )),
                         ),
                 )
@@ -1437,6 +1642,15 @@ impl AdmasterRoot {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let discovered = ToolPaths::discover(&self.model.config);
+        self.cached_tools = discovered.clone();
+        let has_ffmpeg = discovered.has_ffmpeg_and_ffprobe();
+        let has_mkv = discovered.has_mkvtoolnix();
+        let dl_busy = self.tool_dl_active.is_some();
+        let dl_status = self.tool_dl_status.clone();
+        let dl_err = self.tool_dl_error;
+        let show_dl_panel = !has_ffmpeg || !has_mkv || dl_busy || dl_status.is_some();
+        let ff_dest = tool_install_dir(ToolBundle::Ffmpeg);
+        let mkv_dest = tool_install_dir(ToolBundle::MkvToolNix);
         let has_ffmpeg_custom = !self.model.config.ffmpeg_path.trim().is_empty();
         let has_ffprobe_custom = !self.model.config.ffprobe_path.trim().is_empty();
         let has_mkvmerge_custom = !self.model.config.mkvmerge_path.trim().is_empty();
@@ -1448,11 +1662,153 @@ impl AdmasterRoot {
             pal,
             scale,
             "External Media Tools",
-            "Leave blank to auto-discover in ./bin/, Program Files, or system PATH.",
+            "Leave blank to auto-discover next to admaster, in ./bin/, Program Files, or system PATH.",
             div()
                 .flex()
                 .flex_col()
                 .gap(scaled_px(10.0, scale))
+                .when(show_dl_panel, |d| {
+                    d.child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(scaled_px(8.0, scale))
+                            .p(scaled_px(12.0, scale))
+                            .rounded(px(8.0))
+                            .border_1()
+                            .border_color(if dl_err {
+                                pal.error
+                            } else if !has_ffmpeg || !has_mkv {
+                                pal.warning
+                            } else {
+                                pal.success
+                            })
+                            .bg(if dl_err {
+                                pal.error.opacity(0.10)
+                            } else if !has_ffmpeg || !has_mkv {
+                                pal.warning.opacity(0.10)
+                            } else {
+                                pal.success.opacity(0.10)
+                            })
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_wrap()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap(scaled_px(8.0, scale))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .flex_col()
+                                            .gap(scaled_px(2.0, scale))
+                                            .child(
+                                                div()
+                                                    .text_size(scaled_px(12.5, scale))
+                                                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                                    .text_color(pal.text_primary)
+                                                    .child(if !has_ffmpeg || !has_mkv {
+                                                        "Download Missing Tools"
+                                                    } else {
+                                                        "Tool Installer"
+                                                    }),
+                                            )
+                                            .when(!has_ffmpeg || !has_mkv, |d2| {
+                                                d2.child(
+                                                    div()
+                                                        .font_family(self.model.config.log_font_family.clone())
+                                                        .text_size(scaled_px(11.0, scale))
+                                                        .text_color(pal.text_muted)
+                                                        .child(format!(
+                                                            "Installs into: {}",
+                                                            if !has_ffmpeg {
+                                                                ff_dest.display().to_string()
+                                                            } else {
+                                                                mkv_dest.display().to_string()
+                                                            }
+                                                        )),
+                                                )
+                                            }),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .flex_wrap()
+                                            .items_center()
+                                            .gap(scaled_px(8.0, scale))
+                                            .when(!has_ffmpeg, |row| {
+                                                row.child(action_btn_with_tooltip(
+                                                    "dl-ffmpeg-settings",
+                                                    if self.tool_dl_active == Some(ToolBundle::Ffmpeg) {
+                                                        "Downloading FFmpeg..."
+                                                    } else {
+                                                        "Download FFmpeg"
+                                                    },
+                                                    format!(
+                                                        "Downloads FFmpeg & FFprobe for this OS into {}",
+                                                        ff_dest.display()
+                                                    ),
+                                                    Some(IconName::Download),
+                                                    BtnKind::Primary,
+                                                    dl_busy,
+                                                    pal,
+                                                    scale,
+                                                    cx.listener(|this, _, _, cx| {
+                                                        this.start_tool_download(
+                                                            ToolBundle::Ffmpeg,
+                                                            cx,
+                                                        );
+                                                    }),
+                                                ))
+                                            })
+                                            .when(!has_mkv, |row| {
+                                                row.child(action_btn_with_tooltip(
+                                                    "dl-mkv-settings",
+                                                    if self.tool_dl_active == Some(ToolBundle::MkvToolNix) {
+                                                        "Downloading MKVToolNix..."
+                                                    } else {
+                                                        "Download MKVToolNix"
+                                                    },
+                                                    format!(
+                                                        "Downloads MKVToolNix (mkvmerge, mkvpropedit, mkvextract) for this OS into {}",
+                                                        mkv_dest.display()
+                                                    ),
+                                                    Some(IconName::Download),
+                                                    if has_ffmpeg {
+                                                        BtnKind::Primary
+                                                    } else {
+                                                        BtnKind::Secondary
+                                                    },
+                                                    dl_busy,
+                                                    pal,
+                                                    scale,
+                                                    cx.listener(|this, _, _, cx| {
+                                                        this.start_tool_download(
+                                                            ToolBundle::MkvToolNix,
+                                                            cx,
+                                                        );
+                                                    }),
+                                                ))
+                                            }),
+                                    ),
+                            )
+                            .when_some(dl_status, |d2, msg| {
+                                d2.child(
+                                    div()
+                                        .font_family(self.model.config.log_font_family.clone())
+                                        .text_size(scaled_px(11.5, scale))
+                                        .text_color(if dl_err {
+                                            pal.error
+                                        } else if dl_busy {
+                                            pal.text_primary
+                                        } else {
+                                            pal.success
+                                        })
+                                        .child(msg),
+                                )
+                            }),
+                    )
+                })
                 .child(tool_input_row(
                     "tp-ffmpeg",
                     "ffmpeg",
@@ -1759,7 +2115,15 @@ impl AdmasterRoot {
             ("MKV Name + Date", "{mkv} - Sync ({date}).log"),
             ("Title + Method", "{title}_{method}_{date}.log"),
         ];
-        let log_tokens = ["{title}", "{mkv}", "{date}", "{time}", "{datetime}", "{tracks}", "{method}"];
+        let log_tokens: &[(&str, &str)] = &[
+            ("{title}", "Movie title, e.g. 'Example Movie (2025)'"),
+            ("{mkv}", "Original movie filename without extension, e.g. 'Example.Movie.2025'"),
+            ("{date}", "Current date: YYYY-MM-DD"),
+            ("{time}", "Current time: HH-MM-SS"),
+            ("{datetime}", "Date and time combined: YYYY-MM-DD_HH-MM-SS"),
+            ("{tracks}", "Number of AD tracks processed, e.g. '2'"),
+            ("{method}", "Primary sync method used: 'corr' or 'warp'"),
+        ];
         let cur_log_pat = self.model.config.log_filename_pattern.trim().to_string();
 
         let has_custom_log_dir = !self.model.config.log_dir.trim().is_empty();
@@ -1870,10 +2234,11 @@ impl AdmasterRoot {
                         .flex()
                         .flex_wrap()
                         .gap(scaled_px(6.0, scale))
-                        .children(log_tokens.iter().enumerate().map(|(i, &tok)| {
-                            action_btn(
+                        .children(log_tokens.iter().enumerate().map(|(i, &(tok, tip))| {
+                            action_btn_with_tooltip(
                                 ("log-tok", i),
                                 tok,
+                                tip,
                                 None,
                                 BtnKind::Secondary,
                                 false,
@@ -1904,6 +2269,7 @@ impl AdmasterRoot {
                         .bg(pal.well)
                         .border_1()
                         .border_color(pal.border)
+                        .font_family(self.model.config.log_font_family.clone())
                         .text_size(scaled_px(11.5, scale))
                         .text_color(pal.accent)
                         .child(format!(
@@ -2140,6 +2506,8 @@ impl AdmasterRoot {
                                 this.model.config.window_y = None;
                                 this.model.config.window_width = DEFAULT_WINDOW_WIDTH;
                                 this.model.config.window_height = DEFAULT_WINDOW_HEIGHT;
+                                this.model.config.window_maximized = false;
+                                this.last_saved_bounds = None;
                                 let _ = this.model.config.save();
                                 this.model.status_message =
                                     "Window geometry reset (takes effect on next launch).".to_string();
@@ -2353,15 +2721,15 @@ impl AdmasterRoot {
         let cfg_path = AppConfig::config_file_path();
         let url_copied = self.is_copied("about-repo-url");
 
-        let brand_magenta: Hsla = if pal.dark {
-            rgb(0xE846F5).into()
+        let brand_primary: Hsla = if pal.dark {
+            rgb(0x00E5FF).into()
         } else {
-            rgb(0xC026D3).into()
+            rgb(0x0369A1).into()
         };
-        let brand_purple: Hsla = if pal.dark {
-            rgb(0x7C3AED).into()
+        let brand_border: Hsla = if pal.dark {
+            rgb(0x38BDF8).into()
         } else {
-            rgb(0x6D28D9).into()
+            rgb(0x0284C7).into()
         };
         let link_color = if pal.dark {
             pal.accent_hover
@@ -2884,16 +3252,16 @@ impl AdmasterRoot {
                                             .px(scaled_px(9.0, scale))
                                             .py(scaled_px(2.0, scale))
                                             .rounded(px(10.0))
-                                            .bg(brand_magenta.opacity(if pal.dark {
+                                            .bg(brand_primary.opacity(if pal.dark {
                                                 0.16
                                             } else {
                                                 0.10
                                             }))
                                             .border_1()
-                                            .border_color(brand_purple)
+                                            .border_color(brand_border)
                                             .text_size(scaled_px(12.0, scale))
                                             .font_weight(gpui_kit::FontWeight::BOLD)
-                                            .text_color(brand_magenta)
+                                            .text_color(brand_primary)
                                             .child(format!("v{}", version)),
                                     ),
                             )

@@ -24,8 +24,8 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::live_region::LiveRegion;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    actions, anchored, bounds, deferred, div, point, px, size, Anchor, AppContext as _, Bounds,
-    ClipboardItem, Context, CursorStyle, Entity, ExternalPaths, FocusHandle,
+    actions, anchored, deferred, div, point, px, size, Anchor, App, AppContext as _, Bounds,
+    ClipboardItem, Context, CursorStyle, DisplayId, Entity, ExternalPaths, FocusHandle,
     InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _, Pixels, Render,
     ScrollStrategy, SharedString, StatefulInteractiveElement as _, Styled, Subscription,
     TaskExt as _, TitlebarOptions, UniformListScrollHandle, Window, WindowBounds, WindowOptions,
@@ -65,6 +65,11 @@ pub enum OpenDropdown {
     Format,
 }
 
+pub enum ToolDownloadEvent {
+    Status(String),
+    Finished(admaster::media::ToolBundle, Result<PathBuf, String>),
+}
+
 pub struct SettingsInputs {
     pub log_search: Entity<InputState>,
     pub ad_pattern: Entity<InputState>,
@@ -102,11 +107,17 @@ pub struct AdmasterRoot {
     pub screen_reader_banner: bool,
     pub simple_show_details: bool,
     pub about_show_license: bool,
+    pub reset_defaults_armed_at: Option<Instant>,
     pub copied_hint: Option<(String, Instant)>,
     pub playing_preview: Option<(String, u64, Instant)>,
+    pub cached_tools: admaster::media::ToolPaths,
+    pub tool_dl_active: Option<admaster::media::ToolBundle>,
+    pub tool_dl_status: Option<String>,
+    pub tool_dl_error: bool,
+    pub tool_dl_rx: Option<crossbeam_channel::Receiver<ToolDownloadEvent>>,
     pub last_heartbeat_at: Option<Instant>,
     pub window_save_pending_at: Option<Instant>,
-    pub last_saved_bounds: Option<(f32, f32, f32, f32)>,
+    pub last_saved_bounds: Option<(f32, f32, f32, f32, bool)>,
 }
 
 impl AdmasterRoot {
@@ -225,6 +236,16 @@ impl AdmasterRoot {
         bind_cfg_input!(mkvpropedit_path, mkvpropedit_path);
         bind_cfg_input!(mkvextract_path, mkvextract_path);
 
+        // Observe OS window moves, resizes, and maximize/restore transitions immediately
+        subs.push(cx.observe_window_bounds(window, |this, window, _cx| {
+            this.record_window_bounds(window);
+        }));
+        subs.push(cx.on_release(|this, _cx| {
+            if this.window_save_pending_at.take().is_some() {
+                let _ = this.model.config.save();
+            }
+        }));
+
         let inputs = SettingsInputs {
             log_search,
             ad_pattern,
@@ -248,6 +269,7 @@ impl AdmasterRoot {
 
         let speech = SpeechAndAudio::new();
         let focus_handle = cx.focus_handle();
+        let cached_tools = admaster::media::ToolPaths::discover(&model.config);
 
         let mut root = Self {
             model,
@@ -268,8 +290,14 @@ impl AdmasterRoot {
             screen_reader_banner: show_sr_banner,
             simple_show_details: false,
             about_show_license: false,
+            reset_defaults_armed_at: None,
             copied_hint: None,
             playing_preview: None,
+            cached_tools,
+            tool_dl_active: None,
+            tool_dl_status: None,
+            tool_dl_error: false,
+            tool_dl_rx: None,
             last_heartbeat_at: None,
             window_save_pending_at: None,
             last_saved_bounds: None,
@@ -292,7 +320,9 @@ impl AdmasterRoot {
             loop {
                 let is_busy = this
                     .read_with(cx, |root, _| {
-                        root.model.is_running || root.model.stream_probe_rx.is_some()
+                        root.model.is_running
+                            || root.model.stream_probe_rx.is_some()
+                            || root.tool_dl_rx.is_some()
                     })
                     .unwrap_or(false);
                 let delay = if is_busy {
@@ -339,7 +369,7 @@ impl AdmasterRoot {
                     }
 
                     if let Some(since) = root.window_save_pending_at {
-                        if since.elapsed() >= Duration::from_millis(500) {
+                        if since.elapsed() >= Duration::from_millis(250) {
                             root.window_save_pending_at = None;
                             let _ = root.model.config.save();
                         }
@@ -355,7 +385,92 @@ impl AdmasterRoot {
                         }
                     }
 
-                    if probe_changed || had_notices || root.model.is_running || preview_cleared {
+                    let dl_events: Vec<ToolDownloadEvent> = root
+                        .tool_dl_rx
+                        .as_ref()
+                        .map(|rx| rx.try_iter().collect())
+                        .unwrap_or_default();
+                    let dl_changed = !dl_events.is_empty();
+                    let mut dl_done = false;
+                    for ev in dl_events {
+                        match ev {
+                            ToolDownloadEvent::Status(msg) => {
+                                root.tool_dl_status = Some(msg);
+                                root.tool_dl_error = false;
+                            }
+                            ToolDownloadEvent::Finished(bundle, res) => {
+                                dl_done = true;
+                                root.tool_dl_active = None;
+                                match res {
+                                    Ok(dest_dir) => {
+                                        // Clear any stale non-existent custom overrides for this bundle
+                                        match bundle {
+                                            admaster::media::ToolBundle::Ffmpeg => {
+                                                if !root.model.config.ffmpeg_path.is_empty()
+                                                    && !std::path::Path::new(&root.model.config.ffmpeg_path).exists()
+                                                {
+                                                    root.model.config.ffmpeg_path.clear();
+                                                }
+                                                if !root.model.config.ffprobe_path.is_empty()
+                                                    && !std::path::Path::new(&root.model.config.ffprobe_path).exists()
+                                                {
+                                                    root.model.config.ffprobe_path.clear();
+                                                }
+                                            }
+                                            admaster::media::ToolBundle::MkvToolNix => {
+                                                if !root.model.config.mkvmerge_path.is_empty()
+                                                    && !std::path::Path::new(&root.model.config.mkvmerge_path).exists()
+                                                {
+                                                    root.model.config.mkvmerge_path.clear();
+                                                }
+                                                if !root.model.config.mkvpropedit_path.is_empty()
+                                                    && !std::path::Path::new(&root.model.config.mkvpropedit_path).exists()
+                                                {
+                                                    root.model.config.mkvpropedit_path.clear();
+                                                }
+                                                if !root.model.config.mkvextract_path.is_empty()
+                                                    && !std::path::Path::new(&root.model.config.mkvextract_path).exists()
+                                                {
+                                                    root.model.config.mkvextract_path.clear();
+                                                }
+                                            }
+                                        }
+                                        let _ = root.model.config.save();
+                                        root.cached_tools =
+                                            admaster::media::ToolPaths::discover(&root.model.config);
+                                        let ok_msg = format!(
+                                            "{} installed into {}",
+                                            bundle.label(),
+                                            dest_dir.display()
+                                        );
+                                        root.tool_dl_status = Some(ok_msg.clone());
+                                        root.tool_dl_error = false;
+                                        root.announce_polite(ok_msg, SpeechPriority::Interrupt);
+                                    }
+                                    Err(err) => {
+                                        let err_msg = format!(
+                                            "{} download failed: {}",
+                                            bundle.label(),
+                                            err
+                                        );
+                                        root.tool_dl_status = Some(err_msg.clone());
+                                        root.tool_dl_error = true;
+                                        root.announce_assertive(err_msg);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if dl_done {
+                        root.tool_dl_rx = None;
+                    }
+
+                    if probe_changed
+                        || had_notices
+                        || root.model.is_running
+                        || preview_cleared
+                        || dl_changed
+                    {
                         cx.notify();
                     }
                 });
@@ -516,6 +631,33 @@ impl AdmasterRoot {
             .unwrap_or(false)
     }
 
+    pub fn start_tool_download(
+        &mut self,
+        bundle: admaster::media::ToolBundle,
+        cx: &mut Context<Self>,
+    ) {
+        if self.tool_dl_active.is_some() {
+            return;
+        }
+        let (tx, rx) = crossbeam_channel::unbounded::<ToolDownloadEvent>();
+        self.tool_dl_active = Some(bundle);
+        self.tool_dl_status = Some(format!("Starting {} download...", bundle.label()));
+        self.tool_dl_error = false;
+        self.tool_dl_rx = Some(rx);
+        self.announce_polite(
+            format!("Downloading {}. Please wait.", bundle.label()),
+            SpeechPriority::Interrupt,
+        );
+        std::thread::spawn(move || {
+            let tx_status = tx.clone();
+            let res = admaster::media::download_and_install_tool(bundle, move |msg| {
+                let _ = tx_status.send(ToolDownloadEvent::Status(msg));
+            });
+            let _ = tx.send(ToolDownloadEvent::Finished(bundle, res));
+        });
+        cx.notify();
+    }
+
     pub fn is_spot_preview_playing(&self, tag: &str) -> bool {
         self.playing_preview
             .as_ref()
@@ -565,6 +707,38 @@ impl AdmasterRoot {
         entity.update(cx, |st, cx| {
             st.set_value(value, window, cx);
         });
+    }
+
+    pub fn reset_all_settings_to_defaults(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let def = AppConfig::default();
+        self.model.config = def.clone();
+        let _ = self.model.config.save();
+        self.last_saved_bounds = None;
+        self.reset_defaults_armed_at = None;
+
+        let pairs = [
+            (self.inputs.ad_pattern.clone(), def.ad_filename_pattern.clone()),
+            (self.inputs.mkv_ad_pattern.clone(), def.mkv_ad_track_pattern.clone()),
+            (self.inputs.log_pattern.clone(), def.log_filename_pattern.clone()),
+            (self.inputs.log_dir.clone(), def.log_dir.clone()),
+            (self.inputs.custom_out_dir.clone(), def.custom_output_dir.clone()),
+            (self.inputs.custom_mkv_dir.clone(), def.custom_mkv_dir.clone()),
+            (self.inputs.ref_stream.clone(), def.ref_stream.clone()),
+            (self.inputs.ffmpeg_path.clone(), def.ffmpeg_path.clone()),
+            (self.inputs.ffprobe_path.clone(), def.ffprobe_path.clone()),
+            (self.inputs.mkvmerge_path.clone(), def.mkvmerge_path.clone()),
+            (self.inputs.mkvpropedit_path.clone(), def.mkvpropedit_path.clone()),
+            (self.inputs.mkvextract_path.clone(), def.mkvextract_path.clone()),
+        ];
+        for (ent, val) in pairs {
+            self.sync_input_from_config(&ent, val, window, cx);
+        }
+
+        sync_kit_theme(self.model.config.theme, window, cx);
+        self.cached_tools = admaster::media::ToolPaths::discover(&self.model.config);
+        self.model.status_message = "All settings reset to defaults.".to_string();
+        self.announce_polite("All settings reset to defaults.", SpeechPriority::Interrupt);
+        cx.notify();
     }
 
     pub fn sync_ad_label_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -751,13 +925,11 @@ impl AdmasterRoot {
         rep.main_deliverables.first().cloned().or_else(|| rep.final_mkv.clone())
     }
 
-    fn track_window_bounds(&mut self, window: &Window) {
-        let wb = window.bounds();
-        let x: f32 = wb.origin.x.into();
-        let y: f32 = wb.origin.y.into();
-        let w: f32 = wb.size.width.into();
-        let h: f32 = wb.size.height.into();
-        if !w.is_finite()
+    fn record_window_bounds(&mut self, window: &Window) {
+        let (x, y, w, h, maximized) = capture_window_bounds(window);
+        if !x.is_finite()
+            || !y.is_finite()
+            || !w.is_finite()
             || !h.is_finite()
             || w < admaster::config::MIN_WINDOW_WIDTH
             || h < admaster::config::MIN_WINDOW_HEIGHT
@@ -765,20 +937,22 @@ impl AdmasterRoot {
             return;
         }
         let changed = match self.last_saved_bounds {
-            Some((ox, oy, ow, oh)) => {
-                (ox - x).abs() > 2.0
-                    || (oy - y).abs() > 2.0
-                    || (ow - w).abs() > 2.0
-                    || (oh - h).abs() > 2.0
+            Some((ox, oy, ow, oh, omax)) => {
+                (ox - x).abs() > 1.0
+                    || (oy - y).abs() > 1.0
+                    || (ow - w).abs() > 1.0
+                    || (oh - h).abs() > 1.0
+                    || omax != maximized
             }
             None => true,
         };
         if changed {
-            self.last_saved_bounds = Some((x, y, w, h));
+            self.last_saved_bounds = Some((x, y, w, h, maximized));
             self.model.config.window_x = Some(x.round());
             self.model.config.window_y = Some(y.round());
             self.model.config.window_width = w.round();
             self.model.config.window_height = h.round();
+            self.model.config.window_maximized = maximized;
             self.window_save_pending_at = Some(Instant::now());
         }
     }
@@ -995,7 +1169,7 @@ impl AdmasterRoot {
             .gap(scaled_px(10.0, scale))
             .w_full()
             .px(scaled_px(16.0, scale))
-            .py(scaled_px(8.0, scale))
+            .py(scaled_px(6.0, scale))
             .bg(pal.surface)
             .border_b_1()
             .border_color(pal.border)
@@ -1010,7 +1184,7 @@ impl AdmasterRoot {
                             .id("nav-brand-about")
                             .cursor(CursorStyle::PointingHand)
                             .px(scaled_px(5.0, scale))
-                            .py(scaled_px(3.0, scale))
+                            .py(px(0.0))
                             .rounded(px(6.0))
                             .bg(if is_about {
                                 pal.accent.opacity(0.16)
@@ -1036,8 +1210,8 @@ impl AdmasterRoot {
                             }))
                             .flex()
                             .items_center()
-                            .gap(scaled_px(7.0, scale))
-                            .child(app_logo_svg(22.0 * scale))
+                            .gap(scaled_px(8.0, scale))
+                            .child(app_logo_svg(32.0 * scale))
                             .child(
                                 div()
                                     .text_size(scaled_px(14.5, scale))
@@ -1306,7 +1480,6 @@ impl AdmasterRoot {
 
 impl Render for AdmasterRoot {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.track_window_bounds(window);
         self.sync_ad_label_inputs(window, cx);
         let pal = AdPalette::for_config(&self.model.config, window_is_dark(window));
         let bp = Breakpoint::from_window(window);
@@ -1592,12 +1765,7 @@ pub fn run(initial_cfg: AppConfig, initial_target: Option<JobTarget>) {
                 KeyBinding::new("f1", BlindHelp, Some("BlindWorkspace")),
             ]);
 
-            let w = initial_cfg.window_width;
-            let h = initial_cfg.window_height;
-            let win_bounds = match (initial_cfg.window_x, initial_cfg.window_y) {
-                (Some(x), Some(y)) => WindowBounds::Windowed(bounds(point(px(x), px(y)), size(px(w), px(h)))),
-                _ => WindowBounds::Windowed(bounds(point(px(120.0), px(80.0)), size(px(w), px(h)))),
-            };
+            let (win_bounds, display_id) = resolve_startup_bounds(&initial_cfg, cx);
 
             let window_title = format!(
                 "ADMaster -- Audio Description Sync & Mastering Engine v{}",
@@ -1605,12 +1773,15 @@ pub fn run(initial_cfg: AppConfig, initial_target: Option<JobTarget>) {
             );
             let options = WindowOptions {
                 window_bounds: Some(win_bounds),
+                display_id,
                 titlebar: Some(TitlebarOptions {
                     title: Some(window_title.clone().into()),
                     appears_transparent: false,
                     traffic_light_position: None,
                 }),
                 app_id: Some("admaster".to_string()),
+                is_resizable: true,
+                is_minimizable: true,
                 window_min_size: Some(size(
                     px(admaster::config::MIN_WINDOW_WIDTH),
                     px(admaster::config::MIN_WINDOW_HEIGHT),
@@ -1627,4 +1798,81 @@ pub fn run(initial_cfg: AppConfig, initial_target: Option<JobTarget>) {
             })
             .detach_and_log_err(cx);
         });
+}
+
+fn capture_window_bounds(window: &Window) -> (f32, f32, f32, f32, bool) {
+    let (b, maximized) = match window.window_bounds() {
+        WindowBounds::Windowed(b) => (b, false),
+        WindowBounds::Maximized(b) => (b, true),
+        WindowBounds::Fullscreen(b) => (b, true),
+    };
+    (
+        b.origin.x.into(),
+        b.origin.y.into(),
+        b.size.width.into(),
+        b.size.height.into(),
+        maximized,
+    )
+}
+
+fn resolve_startup_bounds(cfg: &AppConfig, cx: &App) -> (WindowBounds, Option<DisplayId>) {
+    let fallback = WindowBounds::centered(
+        None,
+        size(
+            px(admaster::config::DEFAULT_WINDOW_WIDTH),
+            px(admaster::config::DEFAULT_WINDOW_HEIGHT),
+        ),
+        cx,
+    );
+    let (Some(x), Some(y)) = (cfg.window_x, cfg.window_y) else {
+        return (fallback, None);
+    };
+    let w = cfg.window_width;
+    let h = cfg.window_height;
+    if !x.is_finite()
+        || !y.is_finite()
+        || !w.is_finite()
+        || !h.is_finite()
+        || w < admaster::config::MIN_WINDOW_WIDTH
+        || h < admaster::config::MIN_WINDOW_HEIGHT
+    {
+        return (fallback, None);
+    }
+
+    let rect = Bounds::new(point(px(x), px(y)), size(px(w), px(h)));
+    let displays = cx.displays();
+    let matched_display = if !displays.is_empty() {
+        let center = rect.center();
+        displays
+            .iter()
+            .find(|d| d.bounds().contains(&center))
+            .or_else(|| {
+                displays.iter().find(|d| {
+                    let vis = d.visible_bounds();
+                    let r_right = rect.origin.x + rect.size.width;
+                    let r_bottom = rect.origin.y + rect.size.height;
+                    let v_right = vis.origin.x + vis.size.width;
+                    let v_bottom = vis.origin.y + vis.size.height;
+                    r_right > vis.origin.x + px(40.0)
+                        && rect.origin.x < v_right - px(40.0)
+                        && r_bottom > vis.origin.y + px(40.0)
+                        && rect.origin.y < v_bottom - px(40.0)
+                })
+            })
+            .map(|d| d.id())
+    } else {
+        None
+    };
+
+    // Guard against unplugged monitors so the window never opens off-screen
+    if !displays.is_empty() && matched_display.is_none() {
+        return (fallback, None);
+    }
+
+    let wb = if cfg.window_maximized {
+        WindowBounds::Maximized(rect)
+    } else {
+        WindowBounds::Windowed(rect)
+    };
+    (wb, matched_display)
 }

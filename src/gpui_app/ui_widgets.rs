@@ -3,6 +3,7 @@ use super::theme::{scaled_px, AdPalette};
 use admaster::config::OutputFormat;
 use gpui_kit::accesskit;
 use gpui_kit::assets::IconName;
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     div, px, rgb, AnyElement, App, ClickEvent, CursorStyle, Hsla, InteractiveElement as _,
@@ -81,6 +82,82 @@ pub fn action_btn(
                 .on_click(on_click)
         })
         .when_some(icon, |d, ic| d.child(lucide_icon(ic, 15.0 * scale, fg)))
+        .when(!label_str.is_empty(), |d| d.child(label_str))
+        .into_any_element()
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn action_btn_with_tooltip(
+    id: impl Into<gpui_kit::ElementId>,
+    label: impl Into<String>,
+    tooltip_text: impl Into<String>,
+    icon: Option<IconName>,
+    kind: BtnKind,
+    disabled: bool,
+    pal: &AdPalette,
+    scale: f32,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    let label_str: String = label.into();
+    let tip_str: String = tooltip_text.into();
+    let (bg, fg, border, hover_bg) = match kind {
+        BtnKind::Primary => (
+            if disabled { pal.surface_alt } else { pal.accent },
+            if disabled { pal.text_muted } else { pal.text_primary.blend(gpui_kit::white()) },
+            if disabled { pal.border } else { pal.accent },
+            pal.accent_hover,
+        ),
+        BtnKind::Danger => (
+            pal.error.opacity(if pal.dark { 0.22 } else { 0.14 }),
+            pal.error,
+            pal.error,
+            pal.error.opacity(0.32),
+        ),
+        BtnKind::Secondary => (pal.surface_alt, pal.text_primary, pal.border, pal.border),
+        BtnKind::Ghost => (
+            gpui_kit::transparent_black(),
+            pal.text_secondary,
+            gpui_kit::transparent_black(),
+            pal.surface_alt,
+        ),
+    };
+    let fg = if kind == BtnKind::Primary && !disabled {
+        if pal.high_contrast {
+            gpui_kit::black()
+        } else {
+            gpui_kit::white()
+        }
+    } else {
+        fg
+    };
+
+    let focus_border = pal.focus_ring;
+    div()
+        .id(id)
+        .role(accesskit::Role::Button)
+        .aria_label(format!("{}: {}", label_str, tip_str))
+        .when(!disabled, |d| d.focusable())
+        .flex()
+        .items_center()
+        .justify_center()
+        .gap(scaled_px(6.0, scale))
+        .px(scaled_px(10.0, scale))
+        .py(scaled_px(5.0, scale))
+        .rounded(px(6.0))
+        .border(px(if pal.high_contrast { 2.0 } else { 1.0 }))
+        .border_color(border)
+        .bg(bg)
+        .text_size(scaled_px(12.0, scale))
+        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+        .text_color(fg)
+        .when(!disabled, |d| {
+            d.cursor(CursorStyle::PointingHand)
+                .hover(move |s| s.bg(hover_bg))
+                .focus_visible(move |s| s.border_3().border_color(focus_border))
+                .on_click(on_click)
+        })
+        .tooltip(move |window, cx| Tooltip::new(tip_str.clone()).build(window, cx))
+        .when_some(icon, |d, ic| d.child(lucide_icon(ic, 14.0 * scale, fg)))
         .when(!label_str.is_empty(), |d| d.child(label_str))
         .into_any_element()
 }

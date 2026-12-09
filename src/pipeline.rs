@@ -979,11 +979,16 @@ pub fn process_explicit_inputs(
         BTreeMap::new()
     };
 
-    let mut ad_results = Vec::with_capacity(ad_inputs.len());
-    let mut base_8k_samples: Option<Vec<f32>> = None;
+    let total_ads = ad_inputs.len();
+    let mut ad_results = Vec::with_capacity(total_ads);
+    let mut ref_8k_wav_path: Option<PathBuf> = None;
 
     if !ad_inputs.is_empty() {
-        emit_log("\n=== COMPUTING ACOUSTIC ALIGNMENT PARAMETERS ===".to_string());
+        emit_log(if no_render {
+            "\n=== COMPUTING ACOUSTIC ALIGNMENT PARAMETERS ===".to_string()
+        } else {
+            "\n=== PROCESSING AUDIO DESCRIPTION TRACKS ===".to_string()
+        });
     }
 
     for (t_idx, (name, ad_path)) in ad_inputs.iter().enumerate() {
@@ -991,12 +996,21 @@ pub fn process_explicit_inputs(
             return Err("Cancelled".to_string());
         }
 
+        if total_ads > 1 {
+            emit_log(format!(
+                "\n--- Track {}/{}: [{}] ---",
+                t_idx + 1,
+                total_ads,
+                name
+            ));
+        }
+
         let ad_info = get_audio_info(&tools.ffprobe, ad_path, "a:0")?;
         let ad_sr = ad_info.sample_rate;
         let ad_dur = ad_info.duration;
 
         // Check scratch cache first
-        if let Some(c_entry) = cached_map.get(name) {
+        let cached_result = cached_map.get(name).and_then(|c_entry| {
             let want_warp = config.sync_mode == SyncMode::ForceWarp;
             let pal_ok = match config.pal_mode {
                 PalMode::ForcePal => c_entry.is_pal,
@@ -1037,7 +1051,7 @@ pub fn process_explicit_inputs(
                         c_entry.confidence * 100.0
                     ),
                 });
-                ad_results.push(TrackSyncResult {
+                Some(TrackSyncResult {
                     name: name.clone(),
                     source_path: ad_path.clone(),
                     method: c_entry.method.clone(),
@@ -1054,44 +1068,49 @@ pub fn process_explicit_inputs(
                     warp_cuts: cuts,
                     filled_gaps: Vec::new(),
                     deliverables: Vec::new(),
-                });
-                continue;
+                })
+            } else {
+                None
             }
-        }
+        });
 
-        // Lazy decode Reference 8kHz mono WAV once
-        if base_8k_samples.is_none() {
-            ref_weight_consumed = true;
-            tracker.begin_task(
-                0,
-                "Step 1 of 4 -- Reading Movie Audio",
-                1.0,
-                "Extracting reference audio from movie...",
-                1000,
-            );
-            emit_log(format!(
-                "  [REF] Pre-decoding stream to 8kHz mono analysis WAV: {}...",
-                ref_path.file_name().and_then(|s| s.to_str()).unwrap_or("")
-            ));
-            let ref_wav = predecode_to_mono_wav(
-                &tools.ffmpeg,
-                ref_path,
-                &scratch_dir,
-                "REF",
-                8000,
-                Some(&ref_stream_map),
-                None,
-                ref_sr,
-                config.threads,
-                Some(target_duration),
-                cancel_flag,
-                |f| tracker.update_frac("Extracting reference audio from movie...", f),
-            )?;
-            let (samples, _) = read_wav_mono_f32(&ref_wav)?;
-            base_8k_samples = Some(samples);
-            tracker.finish_task();
-        }
-        let ref_samples = base_8k_samples.as_ref().unwrap();
+        let mut track_result = if let Some(res) = cached_result {
+            res
+        } else {
+            // Lazy decode Reference 8kHz mono WAV once; load into RAM for this track's
+            // alignment and drop immediately before HQ 48kHz rendering to keep peak RAM low.
+            if ref_8k_wav_path.is_none() {
+                ref_weight_consumed = true;
+                tracker.begin_task(
+                    0,
+                    "Step 1 of 4 -- Reading Movie Audio",
+                    1.0,
+                    "Extracting reference audio from movie...",
+                    1000,
+                );
+                emit_log(format!(
+                    "  [REF] Pre-decoding stream to 8kHz mono analysis WAV: {}...",
+                    ref_path.file_name().and_then(|s| s.to_str()).unwrap_or("")
+                ));
+                let ref_wav = predecode_to_mono_wav(
+                    &tools.ffmpeg,
+                    ref_path,
+                    &scratch_dir,
+                    "REF",
+                    8000,
+                    Some(&ref_stream_map),
+                    None,
+                    ref_sr,
+                    config.threads,
+                    Some(target_duration),
+                    cancel_flag,
+                    |f| tracker.update_frac("Extracting reference audio from movie...", f),
+                )?;
+                ref_8k_wav_path = Some(ref_wav);
+                tracker.finish_task();
+            }
+            let (ref_samples_buf, _) = read_wav_mono_f32(ref_8k_wav_path.as_ref().unwrap())?;
+            let ref_samples = ref_samples_buf.as_slice();
 
         const PAL_TO_NTSC_STRETCH: f64 = 25.0 / 23.976023976;
         let mut is_pal_track = false;
@@ -1589,35 +1608,76 @@ pub fn process_explicit_inputs(
             .map(|p| p.cuts.clone())
             .unwrap_or_default();
 
-        ad_results.push(TrackSyncResult {
-            name: name.clone(),
-            source_path: ad_path.clone(),
-            method,
-            offset: winner_offset,
-            atempo: 1.0,
-            confidence: winner_peak,
-            is_pal: is_pal_track,
-            speed_stretch: detected_stretch,
-            winner_anchors: winner_count,
-            total_anchors: measurements.len(),
-            runner_ups: candidates.into_iter().skip(1).take(3).collect(),
-            anchor_measurements: measurements,
-            warp_points,
-            warp_cuts,
-            filled_gaps: Vec::new(),
-            deliverables: Vec::new(),
-        });
+            // Free 8kHz reference buffer before this track's HQ 48kHz rendering
+            drop(ref_samples_buf);
+
+            // Persist sync_params.json incrementally so completed tracks stay cached on cancel
+            if let Ok(json_str) = serde_json::to_string_pretty(&cached_map) {
+                let _ = fs::write(&sync_cache_path, json_str);
+            }
+
+            TrackSyncResult {
+                name: name.clone(),
+                source_path: ad_path.clone(),
+                method,
+                offset: winner_offset,
+                atempo: 1.0,
+                confidence: winner_peak,
+                is_pal: is_pal_track,
+                speed_stretch: detected_stretch,
+                winner_anchors: winner_count,
+                total_anchors: measurements.len(),
+                runner_ups: candidates.into_iter().skip(1).take(3).collect(),
+                anchor_measurements: measurements,
+                warp_points,
+                warp_cuts,
+                filled_gaps: Vec::new(),
+                deliverables: Vec::new(),
+            }
+        };
+
+        // Finish rendering & encoding this AD track before moving on to the next track
+        if !no_render {
+            if cancel_flag.load(Ordering::Relaxed) {
+                return Err("Cancelled".to_string());
+            }
+            let plan_opt = cached_map
+                .get(&track_result.name)
+                .and_then(|c| c.warp_plan.as_ref());
+            render_single_ad_track(
+                &tools.ffmpeg,
+                &tools.ffprobe,
+                ref_path,
+                &base_title,
+                &mut track_result,
+                t_idx,
+                plan_opt,
+                total_ads,
+                target_duration,
+                channels,
+                &out_dir,
+                &scratch_dir,
+                Some(&ref_stream_map),
+                mux_video_path,
+                config,
+                cancel_flag,
+                &mut emit_log,
+                &mut tracker,
+            )?;
+        }
+
+        ad_results.push(track_result);
     }
 
-    // Free 8kHz reference buffer before HQ 48kHz rendering
-    drop(base_8k_samples);
     if !ref_weight_consumed && !ad_inputs.is_empty() {
         tracker.skip_weight(1.0);
     }
 
-    // Save sync_params.json cache
-    if let Ok(json_str) = serde_json::to_string_pretty(&cached_map) {
-        let _ = fs::write(&sync_cache_path, json_str);
+    // Ensure sync_params.json cache is up to date on disk
+    if !cached_map.is_empty() {
+        if let Ok(json_str) = serde_json::to_string_pretty(&cached_map) {
+            let _ = fs::write(&sync_cache_path, json_str);
+        }
     }
 
     let mut main_deliverables = Vec::new();
@@ -1646,41 +1706,7 @@ pub fn process_explicit_inputs(
             main_deliverables = rendered_main;
         }
 
-        // 3. Render Synced AD Tracks
-        if !ad_results.is_empty() {
-            emit_log("\n=== RENDERING AUDIO DESCRIPTION TRACKS ===".to_string());
-            let total_ads = ad_results.len();
-            for (t_idx, res) in ad_results.iter_mut().enumerate() {
-                if cancel_flag.load(Ordering::Relaxed) {
-                    return Err("Cancelled".to_string());
-                }
-                let plan_opt = cached_map
-                    .get(&res.name)
-                    .and_then(|c| c.warp_plan.as_ref());
-                render_single_ad_track(
-                    &tools.ffmpeg,
-                    &tools.ffprobe,
-                    ref_path,
-                    &base_title,
-                    res,
-                    t_idx,
-                    plan_opt,
-                    total_ads,
-                    target_duration,
-                    channels,
-                    &out_dir,
-                    &scratch_dir,
-                    Some(&ref_stream_map),
-                    mux_video_path,
-                    config,
-                    cancel_flag,
-                    &mut emit_log,
-                    &mut tracker,
-                )?;
-            }
-        }
-
-        // 4. Multiplex Final MKV if requested
+        // 3. Multiplex Final MKV once all AD tracks are rendered
         if config.mux_final_mkv
             && ref_path
                 .extension()
@@ -1694,7 +1720,7 @@ pub fn process_explicit_inputs(
             } else {
                 None
             };
-            let track_inputs: Vec<(String, String)> = ad_results
+            let track_inputs: Vec<(String, String, u32)> = ad_results
                 .iter()
                 .map(|res| {
                     let stem = res
@@ -1703,10 +1729,18 @@ pub fn process_explicit_inputs(
                         .and_then(|s| s.to_str())
                         .unwrap_or("")
                         .to_string();
-                    (res.name.clone(), stem)
+                    let probe_target = res
+                        .deliverables
+                        .first()
+                        .filter(|p| p.exists())
+                        .unwrap_or(&res.source_path);
+                    let ch = get_audio_info(&tools.ffprobe, probe_target, "a:0")
+                        .map(|i| i.channels)
+                        .unwrap_or(2);
+                    (res.name.clone(), stem, ch)
                 })
                 .collect();
-            let resolved_names = config.resolve_ad_mkv_track_names(&track_inputs);
+            let resolved_names = config.resolve_ad_mkv_track_names_with_channels(&track_inputs);
             let mut ad_stereos: Vec<(PathBuf, String)> = Vec::new();
             for (res, mkv_track_name) in ad_results.iter().zip(resolved_names.into_iter()) {
                 if let Some(ad_s) = res.deliverables.first().filter(|p| p.exists()) {

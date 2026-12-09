@@ -29,6 +29,7 @@ icon_assets!(
         CircleX,
         Clock,
         Copy,
+        Download,
         ExternalLink,
         Eye,
         EyeOff,
@@ -126,9 +127,9 @@ pub fn lucide_icon(name: IconName, size_px: f32, color: Hsla) -> impl IntoElemen
 pub fn app_logo_svg(size_px: f32) -> impl IntoElement {
     // Select pre-filtered 2048px -> Lanczos-downsampled PNG close to the display pixel size
     // so GPU bilinear sampling stays razor-sharp at 1x-2x DPI without aliasing jagged edges.
-    let asset = if size_px <= 32.0 {
+    let asset = if size_px <= 40.0 {
         APP_ICON_64_PATH
-    } else if size_px <= 64.0 {
+    } else if size_px <= 72.0 {
         APP_ICON_128_PATH
     } else {
         APP_ICON_256_PATH

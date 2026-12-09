@@ -1022,6 +1022,14 @@ impl AdmasterRoot {
         // 3. Sticky Bottom Launch Bar
         let launch_bar = self.render_launch_bar(pal, scale, cx);
 
+        // Optional compact Missing Tools bar (shown only if ffmpeg is missing, or MKVToolNix is
+        // missing while Merge MKV is enabled, or a download is actively running)
+        let missing_ffmpeg = !self.cached_tools.has_ffmpeg_and_ffprobe();
+        let missing_mkv = self.model.config.mux_final_mkv && !self.cached_tools.has_mkvtoolnix();
+        let dl_busy = self.tool_dl_active.is_some();
+        let show_missing_bar = missing_ffmpeg || missing_mkv || dl_busy;
+        let dl_status = self.tool_dl_status.clone();
+
         div()
             .flex()
             .flex_col()
@@ -1029,6 +1037,110 @@ impl AdmasterRoot {
             .p(scaled_px(14.0, scale))
             .gap(scaled_px(10.0, scale))
             .child(options_bar)
+            .when(show_missing_bar, |d| {
+                d.child(
+                    div()
+                        .w_full()
+                        .px(scaled_px(12.0, scale))
+                        .py(scaled_px(8.0, scale))
+                        .rounded(px(8.0))
+                        .border_1()
+                        .border_color(if self.tool_dl_error {
+                            pal.error
+                        } else {
+                            pal.warning
+                        })
+                        .bg(if self.tool_dl_error {
+                            pal.error.opacity(0.12)
+                        } else {
+                            pal.warning.opacity(0.12)
+                        })
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .justify_between()
+                        .gap(scaled_px(8.0, scale))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(scaled_px(8.0, scale))
+                                .child(lucide_icon(
+                                    IconName::TriangleAlert,
+                                    16.0 * scale,
+                                    if self.tool_dl_error {
+                                        pal.error
+                                    } else {
+                                        pal.warning
+                                    },
+                                ))
+                                .child(
+                                    div()
+                                        .text_size(scaled_px(12.0, scale))
+                                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                        .text_color(pal.text_primary)
+                                        .child(dl_status.unwrap_or_else(|| {
+                                            if missing_ffmpeg && missing_mkv {
+                                                "FFmpeg and MKVToolNix were not found. Download them next to ADMaster:".to_string()
+                                            } else if missing_ffmpeg {
+                                                "FFmpeg / FFprobe was not found. Download it next to ADMaster:".to_string()
+                                            } else {
+                                                "MKVToolNix was not found (needed for Merge MKV). Download it next to ADMaster:".to_string()
+                                            }
+                                        })),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .items_center()
+                                .gap(scaled_px(6.0, scale))
+                                .when(missing_ffmpeg, |row| {
+                                    row.child(action_btn(
+                                        "studio-dl-ffmpeg",
+                                        if self.tool_dl_active == Some(admaster::media::ToolBundle::Ffmpeg) {
+                                            "Downloading FFmpeg..."
+                                        } else {
+                                            "Download FFmpeg"
+                                        },
+                                        Some(IconName::Download),
+                                        BtnKind::Primary,
+                                        dl_busy,
+                                        pal,
+                                        scale,
+                                        cx.listener(|this, _, _, cx| {
+                                            this.start_tool_download(
+                                                admaster::media::ToolBundle::Ffmpeg,
+                                                cx,
+                                            );
+                                        }),
+                                    ))
+                                })
+                                .when(missing_mkv, |row| {
+                                    row.child(action_btn(
+                                        "studio-dl-mkv",
+                                        if self.tool_dl_active == Some(admaster::media::ToolBundle::MkvToolNix) {
+                                            "Downloading MKVToolNix..."
+                                        } else {
+                                            "Download MKVToolNix"
+                                        },
+                                        Some(IconName::Download),
+                                        BtnKind::Secondary,
+                                        dl_busy,
+                                        pal,
+                                        scale,
+                                        cx.listener(|this, _, _, cx| {
+                                            this.start_tool_download(
+                                                admaster::media::ToolBundle::MkvToolNix,
+                                                cx,
+                                            );
+                                        }),
+                                    ))
+                                }),
+                        ),
+                )
+            })
             .child(
                 div()
                     .id("studio-setup-scroll")
@@ -1338,7 +1450,7 @@ impl AdmasterRoot {
                     })
                     .child(action_btn(
                         "step2-add",
-                        "+ Add Audio Tracks...",
+                        "Add Audio Tracks...",
                         Some(IconName::Plus),
                         BtnKind::Secondary,
                         false,
@@ -1407,7 +1519,7 @@ impl AdmasterRoot {
                 .into_any_element()
         } else {
             let ads_snapshot = self.model.explicit_ads.clone();
-            let tag_inputs: Vec<(String, String)> = ads_snapshot
+            let tag_inputs: Vec<(String, String, u32)> = ads_snapshot
                 .iter()
                 .map(|(lbl, p)| {
                     let stem = p
@@ -1415,10 +1527,14 @@ impl AdmasterRoot {
                         .and_then(|s| s.to_str())
                         .unwrap_or("")
                         .to_string();
-                    (lbl.clone(), stem)
+                    let ch = admaster::config::AppConfig::infer_channel_hint_from_name(lbl, &stem);
+                    (lbl.clone(), stem, ch)
                 })
                 .collect();
-            let mkv_tag_previews = self.model.config.resolve_ad_mkv_track_names(&tag_inputs);
+            let mkv_tag_previews = self
+                .model
+                .config
+                .resolve_ad_mkv_track_names_with_channels(&tag_inputs);
             let mut list = div()
                 .p(scaled_px(14.0, scale))
                 .flex()
@@ -1511,6 +1627,7 @@ impl AdmasterRoot {
                                         )
                                         .child(
                                             div()
+                                                .font_family(self.model.config.log_font_family.clone())
                                                 .text_size(scaled_px(11.0, scale))
                                                 .text_color(pal.text_muted)
                                                 .truncate()

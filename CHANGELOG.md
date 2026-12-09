@@ -2,6 +2,24 @@
 
 All notable changes to **ADMaster** are documented in this file.
 
+## [3.0.2] - 2026-12-09
+
+### Changed
+* **One-Click FFmpeg & MKVToolNix Auto-Downloader (Windows, macOS, Linux)**: Added **Download FFmpeg** and **Download MKVToolNix** buttons in Settings -> Tools and Studio Workspace whenever those tools are missing, installing binaries into `<exe_dir>/ffmpeg/` and `<exe_dir>/mkvtoolnix/` (with writable config-folder fallback on read-only app bundles) and auto-discovering them immediately.
+* **Accessible High-Contrast, Colorblind-Safe App Icon (`#133`) & Larger `32x32` Header Logo**: Redesigned the app icon and banner with bold blue/yellow audio waves on a black background with a crisp sky-blue border and white center focus dot for strong visibility with low vision and color blindness, and enlarged the top-left header icon to `32x32` without increasing header height.
+* **Color-Coded Icons for Blind Mode & Simple Mode**: Added distinct, high-visibility color-coded icon badges for every action in both Blind Mode (tuned for both WCAG AAA High-Contrast Dark and High-Contrast Light themes) and Simple Mode (Movie, Audio, Start/Ready, Night Mode, MKV Merge, Spot-Check, Folder, Play Result, Reset).
+* **Window Size, Multi-Monitor Position Memory & Reset to Defaults**: Updated the default window size to `1200x900`, added reliable multi-monitor + maximized window state persistence with safe off-screen centering fallback, and added a two-click **Reset to Defaults** button in Settings.
+* **Monospace Filename Previews**: Rendered all filename and MKV track tag previews in monospace font across Settings and Studio Step 2.
+* **Track-by-Track Multi-AD Processing**: When multiple Audio Description tracks are staged, ADMaster now finishes each track end-to-end (align -> save `sync_params.json` -> render & encode deliverables) before starting the next track, while still decoding the movie reference audio (`REF_8k.wav`) only once and freeing the 8 kHz reference buffer before each track's HQ render.
+* **Channel-Aware MKV AD Track Tagging (`{channels}`)**: Replaced hardcoded `Stereo` in the default MKV AD track pattern with `AD, {channels}{tag_paren}` -- automatically detecting `Mono`, `Stereo`, `Surround 5.1`, `Surround 7.1`, etc. from actual probed audio channels (e.g. `AD, Surround 5.1 (US)`, `AD, Surround 5.1 (US 1)`, `AD, Surround 7.1 (UK)`, `AD, Mono`).
+* **Token Button Tooltips**: Added hover tooltips explaining what every token produces across AD Output Filename Syntax, MKV AD Track Tagging Syntax, and Log Filename Syntax in Settings.
+* **Container & Codec Icon Buttons in Settings**: Updated Settings -> Deliverables -> Container & Codec to use full-width grouped Lossy/Lossless waveform-badge format cards matching the Studio toolbar.
+* **Slightly Larger Default Font**: Gently increased default UI scale (~1.07x) and default Live Log font size (`12.5px`) for more comfortable readability.
+* **Cleaner Step 2 Button Label**: Removed redundant `+` prefix from `"Add Audio Tracks..."` (which already displays a `+` icon).
+* **Settings Preview & Test Coverage**: Added Settings preview lines and unit tests asserting non-region and multichannel MKV AD track naming.
+
+---
+
 ## [3.0.1] - 2026-12-09
 
 ### Fixed

@@ -336,6 +336,38 @@ mod tests {
         ]);
         assert_eq!(multi_plain, vec!["AD, Stereo (1)", "AD, Stereo (2)"]);
 
+        let multi_ch = cfg.resolve_ad_mkv_track_names_with_channels(&[
+            ("Movie Mono".to_string(), "Movie.AD".to_string(), 1),
+            ("Movie 5.1".to_string(), "Movie.5.1.AD".to_string(), 6),
+            ("Movie US A".to_string(), "Movie.US.5.1.A".to_string(), 6),
+            ("Movie US B".to_string(), "Movie.US.5.1.B".to_string(), 6),
+            ("Movie UK 5.1".to_string(), "Movie.UK.5.1".to_string(), 6),
+            ("Movie UK 7.1".to_string(), "Movie.UK.7.1".to_string(), 8),
+        ]);
+        assert_eq!(
+            multi_ch,
+            vec![
+                "AD, Mono (1)",
+                "AD, Surround 5.1 (2)",
+                "AD, Surround 5.1 (US 1)",
+                "AD, Surround 5.1 (US 2)",
+                "AD, Surround 5.1 (UK 1)",
+                "AD, Surround 7.1 (UK 2)",
+            ]
+        );
+        let single_51 = cfg.resolve_ad_mkv_track_names_with_channels(&[(
+            "Movie 5.1".to_string(),
+            "Movie.5.1.AD".to_string(),
+            6,
+        )]);
+        assert_eq!(single_51, vec!["AD, Surround 5.1"]);
+        let single_71_uk = cfg.resolve_ad_mkv_track_names_with_channels(&[(
+            "Movie UK 7.1".to_string(),
+            "Movie.UK.7.1.AD".to_string(),
+            8,
+        )]);
+        assert_eq!(single_71_uk, vec!["AD, Surround 7.1 (UK)"]);
+
         cfg.mkv_ad_track_pattern = "AD{tag_paren}".to_string();
         assert_eq!(
             cfg.resolve_ad_mkv_track_names(&[("UK".to_string(), "Movie.UK".to_string())]),

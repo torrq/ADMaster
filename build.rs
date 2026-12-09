@@ -13,7 +13,7 @@ fn windows_manifest_xml(target_arch: &str) -> String {
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
     <assemblyIdentity
-        version="3.0.1.0"
+        version="3.0.2.0"
         processorArchitecture="{proc_arch}"
         name="ADMaster"
         type="win32"

@@ -64,6 +64,14 @@ impl ToolPaths {
             mkvextract,
         }
     }
+
+    pub fn has_ffmpeg_and_ffprobe(&self) -> bool {
+        self.ffmpeg.exists() && self.ffprobe.exists()
+    }
+
+    pub fn has_mkvtoolnix(&self) -> bool {
+        self.mkvmerge.as_ref().map(|p| p.exists()).unwrap_or(false)
+    }
 }
 
 fn mkv_search_dirs() -> Vec<String> {
@@ -104,17 +112,39 @@ fn exe_name(base: &str) -> String {
 
 fn candidate_bin_dirs() -> Vec<PathBuf> {
     let mut dirs = Vec::new();
-    if let Ok(cwd) = std::env::current_dir() {
-        dirs.push(cwd.join("bin"));
-    }
     if let Ok(exe) = std::env::current_exe() {
         if let Some(p) = exe.parent() {
+            dirs.push(p.join("ffmpeg"));
+            dirs.push(p.join("mkvtoolnix"));
+            dirs.push(
+                p.join("mkvtoolnix")
+                    .join("MKVToolNix.app")
+                    .join("Contents")
+                    .join("MacOS"),
+            );
             dirs.push(p.join("bin"));
             dirs.push(p.to_path_buf());
             if let Some(gp) = p.parent().and_then(|x| x.parent()) {
                 dirs.push(gp.join("bin"));
             }
         }
+    }
+    if let Some(cfg_dir) = AppConfig::config_file_path().and_then(|p| p.parent().map(|d| d.to_path_buf())) {
+        let tools_dir = cfg_dir.join("tools");
+        dirs.push(tools_dir.join("ffmpeg"));
+        dirs.push(tools_dir.join("mkvtoolnix"));
+        dirs.push(
+            tools_dir
+                .join("mkvtoolnix")
+                .join("MKVToolNix.app")
+                .join("Contents")
+                .join("MacOS"),
+        );
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        dirs.push(cwd.join("ffmpeg"));
+        dirs.push(cwd.join("mkvtoolnix"));
+        dirs.push(cwd.join("bin"));
     }
     dirs
 }
@@ -1622,5 +1652,568 @@ where
             msg = String::from_utf8_lossy(&stdout).trim().to_string();
         }
         Err(format!("mkvmerge failed (code {}): {}", code, msg))
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToolBundle {
+    Ffmpeg,
+    MkvToolNix,
+}
+
+impl ToolBundle {
+    pub fn label(self) -> &'static str {
+        match self {
+            ToolBundle::Ffmpeg => "FFmpeg & FFprobe",
+            ToolBundle::MkvToolNix => "MKVToolNix",
+        }
+    }
+
+    pub fn folder_name(self) -> &'static str {
+        match self {
+            ToolBundle::Ffmpeg => "ffmpeg",
+            ToolBundle::MkvToolNix => "mkvtoolnix",
+        }
+    }
+}
+
+/// Returns the preferred install directory for a downloaded tool bundle:
+/// `<exe_dir>/<folder_name>` when writable, falling back to `<config_dir>/tools/<folder_name>`
+/// on read-only install locations (e.g. macOS `/Applications/ADMaster.app` or `/usr/bin`).
+pub fn tool_install_dir(bundle: ToolBundle) -> PathBuf {
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(parent) = exe.parent() {
+            let candidate = parent.join(bundle.folder_name());
+            if dir_is_writable(&candidate) {
+                return candidate;
+            }
+        }
+    }
+    if let Some(cfg_dir) = AppConfig::config_file_path().and_then(|p| p.parent().map(|d| d.to_path_buf())) {
+        return cfg_dir.join("tools").join(bundle.folder_name());
+    }
+    std::env::current_dir()
+        .unwrap_or_else(|_| PathBuf::from("."))
+        .join(bundle.folder_name())
+}
+
+fn dir_is_writable(dir: &Path) -> bool {
+    let existed = dir.exists();
+    if !existed && fs::create_dir_all(dir).is_err() {
+        return false;
+    }
+    let probe = dir.join(format!(".admaster_write_test_{}", std::process::id()));
+    let ok = fs::write(&probe, b"ok").is_ok();
+    let _ = fs::remove_file(&probe);
+    if !existed && !ok {
+        let _ = fs::remove_dir(dir);
+    }
+    ok
+}
+
+fn download_url_to_file(url: &str, out_path: &Path) -> Result<(), String> {
+    let curl_bin = if cfg!(target_os = "windows") {
+        "curl.exe"
+    } else {
+        "curl"
+    };
+    let mut cmd = Command::new(curl_bin);
+    cmd.args([
+        "-fSL",
+        "--retry",
+        "2",
+        "--connect-timeout",
+        "20",
+        "-A",
+        "ADMaster/3.0",
+        "-o",
+    ]);
+    cmd.arg(out_path);
+    cmd.arg(url);
+    cmd.stdin(Stdio::null());
+    apply_no_window(&mut cmd);
+
+    if let Ok(out) = cmd.output() {
+        if out.status.success()
+            && out_path.exists()
+            && fs::metadata(out_path).map(|m| m.len()).unwrap_or(0) > 1024
+        {
+            return Ok(());
+        }
+        let err_msg = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        if !cfg!(target_os = "windows") && !cfg!(target_os = "linux") {
+            return Err(format!("Download failed from {}: {}", url, err_msg));
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        let ps_cmd = format!(
+            "$ProgressPreference='SilentlyContinue'; Invoke-WebRequest -UseBasicParsing -Uri '{}' -OutFile '{}'",
+            url.replace('\'', "''"),
+            out_path.to_string_lossy().replace('\'', "''")
+        );
+        let mut ps = Command::new("powershell");
+        ps.args(["-NoProfile", "-Command", &ps_cmd])
+            .stdin(Stdio::null());
+        apply_no_window(&mut ps);
+        let out = ps
+            .output()
+            .map_err(|e| format!("Failed to launch PowerShell downloader: {}", e))?;
+        if out.status.success()
+            && out_path.exists()
+            && fs::metadata(out_path).map(|m| m.len()).unwrap_or(0) > 1024
+        {
+            return Ok(());
+        }
+        return Err(format!(
+            "Download failed from {}: {}",
+            url,
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let mut wget = Command::new("wget");
+        wget.args(["-q", "-O"])
+            .arg(out_path)
+            .arg(url)
+            .stdin(Stdio::null());
+        let out = wget
+            .output()
+            .map_err(|e| format!("Neither curl nor wget could download {}: {}", url, e))?;
+        if out.status.success()
+            && out_path.exists()
+            && fs::metadata(out_path).map(|m| m.len()).unwrap_or(0) > 1024
+        {
+            return Ok(());
+        }
+        return Err(format!(
+            "Download failed from {}: {}",
+            url,
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+
+    #[cfg(target_os = "macos")]
+    Err(format!("Failed to download {}", url))
+}
+
+fn fetch_latest_mkvtoolnix_version() -> String {
+    const FALLBACK: &str = "103.0";
+    let curl_bin = if cfg!(target_os = "windows") {
+        "curl.exe"
+    } else {
+        "curl"
+    };
+    let mut cmd = Command::new(curl_bin);
+    cmd.args([
+        "-fsSL",
+        "--connect-timeout",
+        "10",
+        "-A",
+        "ADMaster/3.0",
+        "https://mkvtoolnix.download/latest-release.xml",
+    ])
+    .stdin(Stdio::null());
+    apply_no_window(&mut cmd);
+
+    let Ok(out) = cmd.output() else {
+        return FALLBACK.to_string();
+    };
+    if !out.status.success() {
+        return FALLBACK.to_string();
+    }
+    let body = String::from_utf8_lossy(&out.stdout);
+    if let Some(start) = body.find("<version>") {
+        let rest = &body[start + 9..];
+        if let Some(end) = rest.find("</version>") {
+            let ver = rest[..end].trim();
+            if !ver.is_empty()
+                && ver.len() <= 16
+                && ver.chars().all(|c| c.is_ascii_digit() || c == '.')
+            {
+                return ver.to_string();
+            }
+        }
+    }
+    FALLBACK.to_string()
+}
+
+#[cfg(not(target_os = "macos"))]
+fn find_file_recursive(root: &Path, target_name: &str) -> Option<PathBuf> {
+    let entries = fs::read_dir(root).ok()?;
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if p.is_file() {
+            if let Some(fname) = p.file_name().and_then(|s| s.to_str()) {
+                if fname.eq_ignore_ascii_case(target_name) {
+                    return Some(p);
+                }
+            }
+        } else if p.is_dir() {
+            if let Some(found) = find_file_recursive(&p, target_name) {
+                return Some(found);
+            }
+        }
+    }
+    None
+}
+
+#[cfg(target_os = "windows")]
+fn copy_ext_recursive(root: &Path, ext: &str, dest_dir: &Path) {
+    if let Ok(entries) = fs::read_dir(root) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.is_file() {
+                let matches = p
+                    .extension()
+                    .and_then(|s| s.to_str())
+                    .map(|e| e.eq_ignore_ascii_case(ext))
+                    .unwrap_or(false);
+                if matches {
+                    if let Some(fname) = p.file_name() {
+                        let _ = fs::copy(&p, dest_dir.join(fname));
+                    }
+                }
+            } else if p.is_dir() {
+                copy_ext_recursive(&p, ext, dest_dir);
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn extract_zip_windows(zip_path: &Path, out_dir: &Path) -> Result<(), String> {
+    fs::create_dir_all(out_dir).map_err(|e| format!("Failed to create extract dir: {}", e))?;
+    let mut tar = Command::new("tar.exe");
+    tar.args(["-xf"])
+        .arg(zip_path)
+        .arg("-C")
+        .arg(out_dir)
+        .stdin(Stdio::null());
+    apply_no_window(&mut tar);
+    if let Ok(out) = tar.output() {
+        if out.status.success() {
+            return Ok(());
+        }
+    }
+    let ps_cmd = format!(
+        "$ProgressPreference='SilentlyContinue'; Expand-Archive -Force -Path '{}' -DestinationPath '{}'",
+        zip_path.to_string_lossy().replace('\'', "''"),
+        out_dir.to_string_lossy().replace('\'', "''")
+    );
+    let mut ps = Command::new("powershell");
+    ps.args(["-NoProfile", "-Command", &ps_cmd])
+        .stdin(Stdio::null());
+    apply_no_window(&mut ps);
+    let out = ps
+        .output()
+        .map_err(|e| format!("Failed to extract archive: {}", e))?;
+    if out.status.success() {
+        Ok(())
+    } else {
+        Err(format!(
+            "Archive extraction failed: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ))
+    }
+}
+
+#[cfg(unix)]
+fn set_executable(path: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    if let Ok(meta) = fs::metadata(path) {
+        let mut perms = meta.permissions();
+        perms.set_mode(0o755);
+        let _ = fs::set_permissions(path, perms);
+    }
+}
+
+/// Downloads and installs FFmpeg+FFprobe or MKVToolNix for the current OS into
+/// `<exe_dir>/ffmpeg/` or `<exe_dir>/mkvtoolnix/` (or writable fallback).
+pub fn download_and_install_tool<F>(bundle: ToolBundle, mut on_status: F) -> Result<PathBuf, String>
+where
+    F: FnMut(String),
+{
+    let dest_dir = tool_install_dir(bundle);
+    fs::create_dir_all(&dest_dir)
+        .map_err(|e| format!("Cannot create '{}': {}", dest_dir.display(), e))?;
+
+    let stage_dir = std::env::temp_dir().join(format!(
+        "admaster_dl_{}_{}",
+        bundle.folder_name(),
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&stage_dir);
+    fs::create_dir_all(&stage_dir)
+        .map_err(|e| format!("Cannot create temp folder: {}", e))?;
+
+    let result = match bundle {
+        ToolBundle::Ffmpeg => install_ffmpeg_for_os(&dest_dir, &stage_dir, &mut on_status),
+        ToolBundle::MkvToolNix => install_mkvtoolnix_for_os(&dest_dir, &stage_dir, &mut on_status),
+    };
+
+    let _ = fs::remove_dir_all(&stage_dir);
+    result.map(|()| dest_dir)
+}
+
+fn install_ffmpeg_for_os<F: FnMut(String)>(
+    dest_dir: &Path,
+    stage_dir: &Path,
+    on_status: &mut F,
+) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        let url = "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip";
+        let zip_path = stage_dir.join("ffmpeg.zip");
+        let ext_dir = stage_dir.join("unpacked");
+        on_status("Downloading FFmpeg for Windows (~115 MB)...".to_string());
+        download_url_to_file(url, &zip_path)?;
+        on_status("Extracting ffmpeg.exe and ffprobe.exe...".to_string());
+        extract_zip_windows(&zip_path, &ext_dir)?;
+        let ff = find_file_recursive(&ext_dir, "ffmpeg.exe")
+            .ok_or_else(|| "ffmpeg.exe not found inside downloaded archive".to_string())?;
+        let fp = find_file_recursive(&ext_dir, "ffprobe.exe")
+            .ok_or_else(|| "ffprobe.exe not found inside downloaded archive".to_string())?;
+        fs::copy(&ff, dest_dir.join("ffmpeg.exe"))
+            .map_err(|e| format!("Failed to copy ffmpeg.exe: {}", e))?;
+        fs::copy(&fp, dest_dir.join("ffprobe.exe"))
+            .map_err(|e| format!("Failed to copy ffprobe.exe: {}", e))?;
+        Ok(())
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        let (ff_url, fp_url) = if cfg!(target_arch = "aarch64") {
+            (
+                "https://ffmpeg.martin-riedl.de/redirect/latest/macos/arm64/snapshot/ffmpeg.zip",
+                "https://ffmpeg.martin-riedl.de/redirect/latest/macos/arm64/snapshot/ffprobe.zip",
+            )
+        } else {
+            (
+                "https://ffmpeg.martin-riedl.de/redirect/latest/macos/amd64/release/ffmpeg.zip",
+                "https://ffmpeg.martin-riedl.de/redirect/latest/macos/amd64/release/ffprobe.zip",
+            )
+        };
+        let ff_zip = stage_dir.join("ffmpeg.zip");
+        let fp_zip = stage_dir.join("ffprobe.zip");
+        on_status("Downloading FFmpeg for macOS (~30 MB)...".to_string());
+        download_url_to_file(ff_url, &ff_zip)?;
+        on_status("Downloading FFprobe for macOS (~30 MB)...".to_string());
+        download_url_to_file(fp_url, &fp_zip)?;
+        on_status("Extracting ffmpeg and ffprobe...".to_string());
+        for z in [&ff_zip, &fp_zip] {
+            let out = Command::new("unzip")
+                .args(["-qo"])
+                .arg(z)
+                .arg("-d")
+                .arg(dest_dir)
+                .output()
+                .map_err(|e| format!("Failed to run unzip: {}", e))?;
+            if !out.status.success() {
+                return Err(format!(
+                    "unzip failed: {}",
+                    String::from_utf8_lossy(&out.stderr).trim()
+                ));
+            }
+        }
+        let ff = dest_dir.join("ffmpeg");
+        let fp = dest_dir.join("ffprobe");
+        if !ff.exists() || !fp.exists() {
+            return Err("Extracted ffmpeg/ffprobe binaries not found".to_string());
+        }
+        set_executable(&ff);
+        set_executable(&fp);
+        let _ = Command::new("xattr")
+            .args(["-dr", "com.apple.quarantine"])
+            .arg(dest_dir)
+            .output();
+        Ok(())
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let url = "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-linux64-gpl.tar.xz";
+        let tar_path = stage_dir.join("ffmpeg.tar.xz");
+        let ext_dir = stage_dir.join("unpacked");
+        fs::create_dir_all(&ext_dir)
+            .map_err(|e| format!("Failed to create extract dir: {}", e))?;
+        on_status("Downloading FFmpeg for Linux (~65 MB)...".to_string());
+        download_url_to_file(url, &tar_path)?;
+        on_status("Extracting ffmpeg and ffprobe...".to_string());
+        let out = Command::new("tar")
+            .args(["-xJf"])
+            .arg(&tar_path)
+            .arg("-C")
+            .arg(&ext_dir)
+            .output()
+            .map_err(|e| format!("Failed to run tar: {}", e))?;
+        if !out.status.success() {
+            return Err(format!(
+                "tar extraction failed: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            ));
+        }
+        let ff = find_file_recursive(&ext_dir, "ffmpeg")
+            .ok_or_else(|| "ffmpeg not found inside downloaded archive".to_string())?;
+        let fp = find_file_recursive(&ext_dir, "ffprobe")
+            .ok_or_else(|| "ffprobe not found inside downloaded archive".to_string())?;
+        let dst_ff = dest_dir.join("ffmpeg");
+        let dst_fp = dest_dir.join("ffprobe");
+        fs::copy(&ff, &dst_ff).map_err(|e| format!("Failed to copy ffmpeg: {}", e))?;
+        fs::copy(&fp, &dst_fp).map_err(|e| format!("Failed to copy ffprobe: {}", e))?;
+        set_executable(&dst_ff);
+        set_executable(&dst_fp);
+        Ok(())
+    }
+}
+
+fn install_mkvtoolnix_for_os<F: FnMut(String)>(
+    dest_dir: &Path,
+    stage_dir: &Path,
+    on_status: &mut F,
+) -> Result<(), String> {
+    on_status("Checking latest MKVToolNix release...".to_string());
+    let ver = fetch_latest_mkvtoolnix_version();
+
+    #[cfg(target_os = "windows")]
+    {
+        let url = format!(
+            "https://mkvtoolnix.download/windows/releases/{}/mkvtoolnix-64-bit-{}.zip",
+            ver, ver
+        );
+        let zip_path = stage_dir.join("mkvtoolnix.zip");
+        let ext_dir = stage_dir.join("unpacked");
+        on_status(format!("Downloading MKVToolNix v{} for Windows...", ver));
+        download_url_to_file(&url, &zip_path)?;
+        on_status("Extracting mkvmerge, mkvpropedit, and mkvextract...".to_string());
+        extract_zip_windows(&zip_path, &ext_dir)?;
+        for bin_name in ["mkvmerge.exe", "mkvpropedit.exe", "mkvextract.exe"] {
+            let src = find_file_recursive(&ext_dir, bin_name)
+                .ok_or_else(|| format!("{} not found inside downloaded archive", bin_name))?;
+            fs::copy(&src, dest_dir.join(bin_name))
+                .map_err(|e| format!("Failed to copy {}: {}", bin_name, e))?;
+        }
+        copy_ext_recursive(&ext_dir, "dll", dest_dir);
+        Ok(())
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        let url = format!("https://mkvtoolnix.download/macos/MKVToolNix-{}.dmg", ver);
+        let dmg_path = stage_dir.join("mkvtoolnix.dmg");
+        let mnt_dir = stage_dir.join("mnt");
+        fs::create_dir_all(&mnt_dir)
+            .map_err(|e| format!("Failed to create mount point: {}", e))?;
+        on_status(format!("Downloading MKVToolNix v{} for macOS...", ver));
+        download_url_to_file(&url, &dmg_path)?;
+        on_status("Mounting disk image and installing MKVToolNix.app...".to_string());
+        let attach = Command::new("hdiutil")
+            .args(["attach", "-nobrowse", "-readonly", "-mountpoint"])
+            .arg(&mnt_dir)
+            .arg(&dmg_path)
+            .output()
+            .map_err(|e| format!("Failed to run hdiutil: {}", e))?;
+        if !attach.status.success() {
+            return Err(format!(
+                "hdiutil attach failed: {}",
+                String::from_utf8_lossy(&attach.stderr).trim()
+            ));
+        }
+
+        let app_src = fs::read_dir(&mnt_dir)
+            .ok()
+            .and_then(|rd| {
+                rd.flatten()
+                    .map(|e| e.path())
+                    .find(|p| p.extension().and_then(|s| s.to_str()) == Some("app"))
+            });
+        let copy_res = if let Some(src_app) = app_src {
+            let dst_app = dest_dir.join("MKVToolNix.app");
+            let _ = fs::remove_dir_all(&dst_app);
+            let cp = Command::new("cp")
+                .args(["-R"])
+                .arg(&src_app)
+                .arg(&dst_app)
+                .output()
+                .map_err(|e| format!("Failed to copy MKVToolNix.app: {}", e))?;
+            if cp.status.success() {
+                let _ = Command::new("xattr")
+                    .args(["-dr", "com.apple.quarantine"])
+                    .arg(&dst_app)
+                    .output();
+                Ok(())
+            } else {
+                Err(format!(
+                    "Failed to copy MKVToolNix.app: {}",
+                    String::from_utf8_lossy(&cp.stderr).trim()
+                ))
+            }
+        } else {
+            Err("MKVToolNix .app bundle not found inside DMG".to_string())
+        };
+
+        let _ = Command::new("hdiutil")
+            .args(["detach", "-quiet"])
+            .arg(&mnt_dir)
+            .output();
+        copy_res
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let url = format!(
+            "https://mkvtoolnix.download/appimage/MKVToolNix_GUI-{}-x86_64.AppImage",
+            ver
+        );
+        let appimg_path = stage_dir.join("MKVToolNix.AppImage");
+        on_status(format!("Downloading MKVToolNix v{} for Linux (~60 MB)...", ver));
+        download_url_to_file(&url, &appimg_path)?;
+        set_executable(&appimg_path);
+        on_status("Extracting mkvmerge, mkvpropedit, and mkvextract...".to_string());
+        let extract = Command::new(&appimg_path)
+            .arg("--appimage-extract")
+            .current_dir(stage_dir)
+            .output()
+            .map_err(|e| format!("Failed to extract MKVToolNix AppImage: {}", e))?;
+        if !extract.status.success() {
+            return Err(format!(
+                "MKVToolNix AppImage extraction failed: {}",
+                String::from_utf8_lossy(&extract.stderr).trim()
+            ));
+        }
+        let squash_usr = stage_dir.join("squashfs-root").join("usr");
+        let app_dir = dest_dir.join("_app");
+        let _ = fs::remove_dir_all(&app_dir);
+        fs::create_dir_all(app_dir.join("bin"))
+            .map_err(|e| format!("Failed to create _app/bin: {}", e))?;
+        for tool in ["mkvmerge", "mkvpropedit", "mkvextract"] {
+            let src = find_file_recursive(&squash_usr, tool)
+                .ok_or_else(|| format!("{} not found inside MKVToolNix AppImage", tool))?;
+            let dst = app_dir.join("bin").join(tool);
+            fs::copy(&src, &dst).map_err(|e| format!("Failed to copy {}: {}", tool, e))?;
+            set_executable(&dst);
+        }
+        let src_lib = squash_usr.join("lib");
+        if src_lib.is_dir() {
+            let _ = Command::new("cp")
+                .args(["-a"])
+                .arg(&src_lib)
+                .arg(app_dir.join("lib"))
+                .output();
+        }
+        for tool in ["mkvmerge", "mkvpropedit", "mkvextract"] {
+            let wrapper = dest_dir.join(tool);
+            let script = format!(
+                "#!/bin/sh\nDIR=\"$(CDPATH= cd -- \"$(dirname -- \"$0\")\" && pwd)\"\nexport LD_LIBRARY_PATH=\"$DIR/_app/lib:$DIR/_app/lib/x86_64-linux-gnu:${{LD_LIBRARY_PATH:-}}\"\nexec \"$DIR/_app/bin/{}\" \"$@\"\n",
+                tool
+            );
+            fs::write(&wrapper, script)
+                .map_err(|e| format!("Failed to write {} wrapper: {}", tool, e))?;
+            set_executable(&wrapper);
+        }
+        Ok(())
     }
 }

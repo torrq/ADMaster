@@ -4,13 +4,13 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-pub const DEFAULT_WINDOW_WIDTH: f32 = 1080.0;
-pub const DEFAULT_WINDOW_HEIGHT: f32 = 760.0;
+pub const DEFAULT_WINDOW_WIDTH: f32 = 1200.0;
+pub const DEFAULT_WINDOW_HEIGHT: f32 = 900.0;
 pub const MIN_WINDOW_WIDTH: f32 = 820.0;
 pub const MIN_WINDOW_HEIGHT: f32 = 580.0;
 pub const DEFAULT_LOG_FILENAME_PATTERN: &str = "{title} - ADMaster Sync ({date}).log";
 pub const DEFAULT_AD_FILENAME_PATTERN: &str = "{title}-AD{ad_tag} ({variant})";
-pub const DEFAULT_MKV_AD_TRACK_PATTERN: &str = "AD, Stereo{tag_paren}";
+pub const DEFAULT_MKV_AD_TRACK_PATTERN: &str = "AD, {channels}{tag_paren}";
 
 pub fn default_log_font_family() -> &'static str {
     if cfg!(target_os = "windows") {
@@ -388,6 +388,7 @@ pub struct AppConfig {
     pub window_height: f32,
     pub window_x: Option<f32>,
     pub window_y: Option<f32>,
+    pub window_maximized: bool,
 
     // External Binary Paths (empty = auto-discover in ./bin/, Program Files, or PATH)
     pub ffmpeg_path: String,
@@ -462,6 +463,7 @@ impl Default for AppConfig {
             window_height: DEFAULT_WINDOW_HEIGHT,
             window_x: None,
             window_y: None,
+            window_maximized: false,
 
             ffmpeg_path: String::new(),
             ffprobe_path: String::new(),
@@ -502,7 +504,7 @@ impl Default for AppConfig {
             log_dir: String::new(),
             log_filename_pattern: DEFAULT_LOG_FILENAME_PATTERN.to_string(),
             log_font_family: default_log_font_family().to_string(),
-            log_font_size: 11.5,
+            log_font_size: 12.5,
             ad_filename_pattern: DEFAULT_AD_FILENAME_PATTERN.to_string(),
             mkv_ad_track_pattern: DEFAULT_MKV_AD_TRACK_PATTERN.to_string(),
             custom_output_dir: String::new(),
@@ -886,16 +888,78 @@ impl AppConfig {
         (country, is_new)
     }
 
-    /// Resolves MKV track names for one or more AD tracks using `mkv_ad_track_pattern`.
-    /// Default pattern `"AD, Stereo{tag_paren}"` produces:
-    /// - Single US track (not New): `AD, Stereo (US)`
-    /// - Single UK track (not New): `AD, Stereo (UK)`
-    /// - Track with `New` / `New Description`: `AD, Stereo (US New)` / `AD, Stereo (UK New)`
-    /// - Multiple tracks in the same country without `New`: `AD, Stereo (US 1)`, `AD, Stereo (US 2)`
+    /// Maps an audio channel count to a human-readable MKV track layout label:
+    /// 1 -> "Mono", 2 -> "Stereo", 6 -> "Surround 5.1", 8 -> "Surround 7.1", etc.
+    pub fn format_channel_layout_label(channels: u32) -> String {
+        match channels {
+            0 | 2 => "Stereo".to_string(),
+            1 => "Mono".to_string(),
+            3 => "Surround 2.1".to_string(),
+            4 => "Surround 4.0".to_string(),
+            5 => "Surround 4.1".to_string(),
+            6 => "Surround 5.1".to_string(),
+            7 => "Surround 6.1".to_string(),
+            8 => "Surround 7.1".to_string(),
+            n => format!("Surround {}.0", n),
+        }
+    }
+
+    /// Best-effort channel count hint from an AD track label/filename for instant UI previews.
+    /// Actual MKV multiplexing always probes the real audio file channels via ffprobe.
+    pub fn infer_channel_hint_from_name(label: &str, stem: &str) -> u32 {
+        for src in [label, stem] {
+            let low = src.to_ascii_lowercase();
+            if low.contains("7.1") || low.contains("8ch") {
+                return 8;
+            }
+            if low.contains("6.1") || low.contains("7ch") {
+                return 7;
+            }
+            if low.contains("5.1") || low.contains("6ch") {
+                return 6;
+            }
+            if low.contains("4.1") || low.contains("5ch") {
+                return 5;
+            }
+            if low.contains("4.0") || low.contains("quad") {
+                return 4;
+            }
+            if low.contains("2.1") || low.contains("3ch") {
+                return 3;
+            }
+            for tok in low.split(|c: char| !c.is_ascii_alphanumeric()) {
+                if matches!(tok, "mono" | "1ch") {
+                    return 1;
+                }
+            }
+            if low.contains("1.0") {
+                return 1;
+            }
+        }
+        2
+    }
+
+    /// Resolves MKV track names for one or more stereo AD tracks using `mkv_ad_track_pattern`.
     pub fn resolve_ad_mkv_track_names(&self, tracks: &[(String, String)]) -> Vec<String> {
+        let with_ch: Vec<(String, String, u32)> = tracks
+            .iter()
+            .map(|(lbl, stem)| (lbl.clone(), stem.clone(), 2))
+            .collect();
+        self.resolve_ad_mkv_track_names_with_channels(&with_ch)
+    }
+
+    /// Resolves MKV track names for one or more AD tracks with detected channel counts.
+    /// Default pattern `"AD, {channels}{tag_paren}"` produces:
+    /// - Mono: `AD, Mono`, `AD, Mono (US)`
+    /// - Stereo: `AD, Stereo`, `AD, Stereo (US)`, `AD, Stereo (UK New)`, `AD, Stereo (US 1)` / `(US 2)`
+    /// - Multichannel: `AD, Surround 5.1`, `AD, Surround 5.1 (US)`, `AD, Surround 7.1 (UK)`
+    pub fn resolve_ad_mkv_track_names_with_channels(
+        &self,
+        tracks: &[(String, String, u32)],
+    ) -> Vec<String> {
         let parsed: Vec<(Option<&'static str>, bool)> = tracks
             .iter()
-            .map(|(lbl, stem)| Self::infer_ad_country_and_new(lbl, stem))
+            .map(|(lbl, stem, _)| Self::infer_ad_country_and_new(lbl, stem))
             .collect();
 
         let raw_pat = if self.mkv_ad_track_pattern.trim().is_empty() {
@@ -905,7 +969,7 @@ impl AppConfig {
         };
 
         let mut out = Vec::with_capacity(tracks.len());
-        for (idx, (lbl, _stem)) in tracks.iter().enumerate() {
+        for (idx, (lbl, _stem, channels)) in tracks.iter().enumerate() {
             let (country, is_new) = parsed[idx];
             let group_total = parsed
                 .iter()
@@ -923,6 +987,7 @@ impl AppConfig {
             };
             let new_str = if is_new { "New" } else { "" };
             let country_str = country.unwrap_or("");
+            let ch_label = Self::format_channel_layout_label(*channels);
 
             let mut tag_parts: Vec<String> = Vec::new();
             if !country_str.is_empty() {
@@ -942,6 +1007,7 @@ impl AppConfig {
             };
 
             let mut name = raw_pat
+                .replace("{channels}", &ch_label)
                 .replace("{tag_paren}", &tag_paren)
                 .replace("{tag}", &tag)
                 .replace("{country}", country_str)
@@ -957,7 +1023,7 @@ impl AppConfig {
                 .collect::<Vec<_>>()
                 .join(" ");
             if name.is_empty() {
-                name = format!("AD, Stereo{}", tag_paren);
+                name = format!("AD, {}{}", ch_label, tag_paren);
             }
             out.push(name);
         }
@@ -1075,13 +1141,15 @@ impl AppConfig {
             self.log_font_family = default_log_font_family().to_string();
         }
         if !self.log_font_size.is_finite() {
-            self.log_font_size = 11.5;
+            self.log_font_size = 12.5;
         }
         self.log_font_size = self.log_font_size.clamp(9.0, 20.0);
         if self.ad_filename_pattern.trim().is_empty() {
             self.ad_filename_pattern = DEFAULT_AD_FILENAME_PATTERN.to_string();
         }
-        if self.mkv_ad_track_pattern.trim().is_empty() {
+        if self.mkv_ad_track_pattern.trim().is_empty()
+            || self.mkv_ad_track_pattern.trim() == "AD, Stereo{tag_paren}"
+        {
             self.mkv_ad_track_pattern = DEFAULT_MKV_AD_TRACK_PATTERN.to_string();
         }
         if !self.ui_scale.is_finite() {

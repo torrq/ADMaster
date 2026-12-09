@@ -23,11 +23,13 @@ impl Breakpoint {
 }
 
 pub fn eff_scale(cfg: &AppConfig) -> f32 {
-    if cfg.ui_mode == UiMode::Blind {
+    // Slightly larger base typography (~1.07x) so default 100% scale reads comfortably.
+    let base = if cfg.ui_mode == UiMode::Blind {
         cfg.ui_scale.max(1.5)
     } else {
         cfg.ui_scale.clamp(0.85, 4.0)
-    }
+    };
+    (base * 1.07).clamp(0.90, 4.2)
 }
 
 pub fn scaled_px(base: f32, scale: f32) -> Pixels {
@@ -56,34 +58,55 @@ pub struct AdPalette {
 
 impl AdPalette {
     pub fn for_config(cfg: &AppConfig, window_dark: bool) -> Self {
-        let high_contrast = cfg.high_contrast || cfg.ui_mode == UiMode::Blind;
-        if high_contrast {
-            // WCAG AAA >= 7:1 contrast palette
-            return Self {
-                bg: rgb(0x000000).into(),
-                surface: rgb(0x111111).into(),
-                surface_alt: rgb(0x1C1C1C).into(),
-                well: rgb(0x090909).into(),
-                border: rgb(0xFFFFFF).into(),
-                accent: rgb(0x38BDF8).into(),
-                accent_hover: rgb(0x7DD3FC).into(),
-                text_primary: rgb(0xFFFFFF).into(),
-                text_secondary: rgb(0xF1F5F9).into(),
-                text_muted: rgb(0xCBD5E1).into(),
-                success: rgb(0x4ADE80).into(),
-                warning: rgb(0xFACC15).into(),
-                error: rgb(0xF87171).into(),
-                focus_ring: rgb(0xFFE600).into(),
-                dark: true,
-                high_contrast: true,
-            };
-        }
-
         let dark = match cfg.theme {
             ThemeMode::Dark => true,
             ThemeMode::Light => false,
             ThemeMode::System => window_dark,
         };
+        let high_contrast = cfg.high_contrast || cfg.ui_mode == UiMode::Blind;
+        if high_contrast {
+            if dark {
+                // WCAG AAA >= 7:1 High-Contrast Dark palette
+                return Self {
+                    bg: rgb(0x000000).into(),
+                    surface: rgb(0x111111).into(),
+                    surface_alt: rgb(0x1C1C1C).into(),
+                    well: rgb(0x090909).into(),
+                    border: rgb(0xFFFFFF).into(),
+                    accent: rgb(0x38BDF8).into(),
+                    accent_hover: rgb(0x7DD3FC).into(),
+                    text_primary: rgb(0xFFFFFF).into(),
+                    text_secondary: rgb(0xF1F5F9).into(),
+                    text_muted: rgb(0xCBD5E1).into(),
+                    success: rgb(0x4ADE80).into(),
+                    warning: rgb(0xFACC15).into(),
+                    error: rgb(0xF87171).into(),
+                    focus_ring: rgb(0xFFE600).into(),
+                    dark: true,
+                    high_contrast: true,
+                };
+            } else {
+                // WCAG AAA >= 7:1 High-Contrast Light palette
+                return Self {
+                    bg: rgb(0xFFFFFF).into(),
+                    surface: rgb(0xF8FAFC).into(),
+                    surface_alt: rgb(0xE2E8F0).into(),
+                    well: rgb(0xF1F5F9).into(),
+                    border: rgb(0x0F172A).into(),
+                    accent: rgb(0x0369A1).into(),
+                    accent_hover: rgb(0x075985).into(),
+                    text_primary: rgb(0x000000).into(),
+                    text_secondary: rgb(0x1E293B).into(),
+                    text_muted: rgb(0x334155).into(),
+                    success: rgb(0x15803D).into(),
+                    warning: rgb(0xB45309).into(),
+                    error: rgb(0xB91C1C).into(),
+                    focus_ring: rgb(0x1D4ED8).into(),
+                    dark: false,
+                    high_contrast: true,
+                };
+            }
+        }
 
         if dark {
             Self {
