@@ -1422,15 +1422,19 @@ struct MkvMergeTrack {
 struct MkvMergeTrackProps {
     language: Option<String>,
     language_ietf: Option<String>,
+    track_name: Option<String>,
+    flag_commentary: Option<bool>,
 }
 
-/// Multiplexes reference video, downmixed main stereo, and synced AD stereo tracks into a final MKV using `mkvmerge`.
+/// Multiplexes reference video, downmixed main stereo, optional commentary audio tracks,
+/// and synced AD stereo tracks into a final MKV using `mkvmerge`.
 #[allow(clippy::too_many_arguments)]
 pub fn mux_final_mkv<F>(
     mkvmerge_bin: &Path,
     ref_mkv: &Path,
     main_stereo: &Path,
-    ad_tracks_stereo: &[PathBuf],
+    ad_tracks_stereo: &[(PathBuf, String)],
+    include_commentary: bool,
     out_mkv: &Path,
     cancel_flag: &AtomicBool,
     on_progress: F,
@@ -1452,6 +1456,7 @@ where
         .stderr(Stdio::piped());
 
     let mut video_ids = Vec::new();
+    let mut commentary_ids = Vec::new();
     let mut eng_sub_ids = Vec::new();
     let probe_ok = if let Ok(res) = probe_cmd.output() {
         if res.status.success() {
@@ -1459,6 +1464,18 @@ where
                 for t in info.tracks.unwrap_or_default() {
                     if t.track_type == "video" {
                         video_ids.push(t.id);
+                    } else if t.track_type == "audio" && include_commentary {
+                        if let Some(ref p) = t.properties {
+                            let is_flag = p.flag_commentary.unwrap_or(false);
+                            let name_lower = p
+                                .track_name
+                                .as_deref()
+                                .unwrap_or("")
+                                .to_ascii_lowercase();
+                            if is_flag || name_lower.contains("commentary") {
+                                commentary_ids.push(t.id);
+                            }
+                        }
                     } else if t.track_type == "subtitles" {
                         if let Some(p) = t.properties {
                             let lang = p.language.unwrap_or_default().to_ascii_lowercase();
@@ -1480,7 +1497,13 @@ where
 
     let mut mux_cmd = Command::new(mkvmerge_bin);
     apply_no_window(&mut mux_cmd);
-    mux_cmd.arg("-o").arg(out_mkv).arg("--no-audio");
+    mux_cmd.arg("-o").arg(out_mkv);
+    if commentary_ids.is_empty() {
+        mux_cmd.arg("--no-audio");
+    } else {
+        let comm_list: Vec<String> = commentary_ids.iter().map(|i| i.to_string()).collect();
+        mux_cmd.args(["--audio-tracks", &comm_list.join(",")]);
+    }
 
     if !eng_sub_ids.is_empty() {
         let sub_list: Vec<String> = eng_sub_ids.iter().map(|i| i.to_string()).collect();
@@ -1503,11 +1526,12 @@ where
         .arg(main_stereo);
 
     // AD stereo track(s)
-    for ad_path in ad_tracks_stereo {
+    for (ad_path, track_name) in ad_tracks_stereo {
+        let name_arg = format!("0:{}", track_name);
         mux_cmd
             .args([
                 "--track-name",
-                "0:AD, Stereo",
+                &name_arg,
                 "--language",
                 "0:eng",
                 "--default-track-flag",
@@ -1523,6 +1547,9 @@ where
         order.push("1:0".to_string());
         for idx in 0..ad_tracks_stereo.len() {
             order.push(format!("{}:0", idx + 2));
+        }
+        for cid in &commentary_ids {
+            order.push(format!("0:{}", cid));
         }
         for sid in &eng_sub_ids {
             order.push(format!("0:{}", sid));

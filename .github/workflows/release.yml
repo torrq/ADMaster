@@ -50,6 +50,8 @@ jobs:
             libxkbcommon-dev \
             libwayland-dev \
             libgl1-mesa-dev \
+            libfontconfig1-dev \
+            libvulkan-dev \
             libx11-dev \
             libxcursor-dev \
             libxrandr-dev \
@@ -194,45 +196,25 @@ jobs:
           generate_release_notes: false
           body: |
             ```text
-            ADMaster v2.0.3 Changelog
+            ADMaster v3.0.0 Changelog
             =========================
 
-            Time-Warp Cut Accuracy, Seamless Gap Fills & Calibrated Confidence
-            ------------------------------------------------------------------
-            - Added acoustic cut-point pinpointing (+/-45s scan comparing pre-cut vs
-              post-cut reference correlation) before silence nudging so cut boundaries
-              never slide early into pre-cut dialogue or cause doubled audio, even
-              across long quiet scenes.
-            - Tightened silence nudging to a strict 0.018 RMS ceiling preferring
-              sustained sentence pauses (>=0.40s) so active narrator speech is never
-              mistaken for silence and cut mid-sentence.
-            - Added isolated false-match excursion pruning in vet_and_bridge (plus
-              iterative monotone DP re-solving) to eliminate repeated-music outlier
-              jumps and prevent synthetic bridge ramps from shattering into dozens of
-              false 1-point cuts.
-            - Upgraded Master Audio gap filling to 5ms void-edge resolution, subsumed
-              15ms warp edge fades to remove double-fade volume dips, added automatic
-              waveform polarity matching to prevent phase cancellation on phase-
-              inverted tracks, and widened equal-power cosine crossfades to >=85ms.
-            - Calibrated match confidence percentages for both Time-Warp (locked-window
-              coverage + narrator-calibrated signal quality + path stability) and
-              single-offset Correlation (anchor consensus + peak quality), with honest
-              verdict tiers (>=80% Strong, >=60% Good, >=35% Fair, <35% Needs Review).
-
-            Workspace UX, Progress Timers & Spot-Check Report Polish
-            --------------------------------------------------------
-            - Folder drops (and Open Movie Folder) now stage discovered movie and audio
-              tracks in Step 1 & Step 2 by default so you can review settings before
-              starting; added an opt-in "Auto-Start Sync When Dropping a Folder" toggle
-              under Settings -> Appearance & Logs.
-            - Redesigned the Overall and Current Task Elapsed/ETA timer pills with
-              matched column widths, aligned percentage readouts, a live Elapsed | ETA
-              header toggle, mathematically consistent Overall ETA >= Current Task ETA,
-              and a persistent Default Progress Timer setting.
-            - Replaced the wrapped gap/cut chip cloud in Sync Report with a clean,
-              chronological "Times to Spot-Check" checklist (deduplicating adjacent
-              gaps and cuts, with clickable copy-timestamp buttons and Copy List).
-            - Fixed ScrollArea clip-rect intersections so scrolled report headers stay
-              cleanly behind the top toolbar instead of overlaying it.
+            New GPU-Accelerated GPUI-Fast Desktop Studio & Adaptive Layout
+            --------------------------------------------------------------
+            - Replaced egui/eframe with GPUI-Fast + GPUI Kit (`0.13.0`), featuring
+              a sticky header bar, responsive Compact/Regular/Wide breakpoints,
+              virtualized Live Log (`uniform_list`), GPU canvas Timeline &
+              Alignment Curve charts, and crisp Lucide SVG icons across every view.
+            - Added Simple Mode with large touch/pointer tiles, auto-discovery of
+              sibling AD tracks, circular progress ring, plain-language stages,
+              and 1-click Play Result / Open Folder actions.
+            - Added Blind Mode optimized for zero-vision and low-vision users:
+              full AccessKit roles/labels/live regions, non-blocking TTS + screen
+              reader routing, synthesized rising audio progress/status chimes
+              (earcons), WCAG AAA high-contrast 7:1 theme, global Ctrl+Alt+B
+              toggle, and complete single-key workflow shortcuts (`O`, `A`, `S`,
+              double-`Esc`, `P`, `R`, `T`, `L`, `F`, `+`/`-`, `F1`).
+            - Added `--mode <studio|simple|blind>` CLI launch flag and first-launch
+              screen-reader detection banner.
             ```
           files: dist/*

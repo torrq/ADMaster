@@ -10,6 +10,15 @@ pub const MIN_WINDOW_WIDTH: f32 = 820.0;
 pub const MIN_WINDOW_HEIGHT: f32 = 580.0;
 pub const DEFAULT_LOG_FILENAME_PATTERN: &str = "{title} - ADMaster Sync ({date}).log";
 pub const DEFAULT_AD_FILENAME_PATTERN: &str = "{title}-AD{ad_tag} ({variant})";
+pub const DEFAULT_MKV_AD_TRACK_PATTERN: &str = "AD, Stereo{tag_paren}";
+
+pub fn default_log_font_family() -> &'static str {
+    if cfg!(target_os = "windows") {
+        "Consolas"
+    } else {
+        "monospace"
+    }
+}
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ThemeMode {
@@ -38,6 +47,71 @@ impl ThemeMode {
 
     pub fn all() -> &'static [ThemeMode] {
         &[ThemeMode::System, ThemeMode::Dark, ThemeMode::Light]
+    }
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum UiMode {
+    #[default]
+    Studio,
+    Simple,
+    Blind,
+}
+
+impl UiMode {
+    pub fn label(self) -> &'static str {
+        match self {
+            UiMode::Studio => "Studio",
+            UiMode::Simple => "Simple",
+            UiMode::Blind => "Blind",
+        }
+    }
+
+    pub fn cli_name(self) -> &'static str {
+        match self {
+            UiMode::Studio => "studio",
+            UiMode::Simple => "simple",
+            UiMode::Blind => "blind",
+        }
+    }
+
+    pub fn from_cli(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "studio" => Some(UiMode::Studio),
+            "simple" => Some(UiMode::Simple),
+            "blind" => Some(UiMode::Blind),
+            _ => None,
+        }
+    }
+
+    pub fn all() -> &'static [UiMode] {
+        &[UiMode::Studio, UiMode::Simple, UiMode::Blind]
+    }
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SpeechVerbosity {
+    Brief,
+    #[default]
+    Normal,
+    Detailed,
+}
+
+impl SpeechVerbosity {
+    pub fn label(self) -> &'static str {
+        match self {
+            SpeechVerbosity::Brief => "Brief",
+            SpeechVerbosity::Normal => "Normal",
+            SpeechVerbosity::Detailed => "Detailed",
+        }
+    }
+
+    pub fn all() -> &'static [SpeechVerbosity] {
+        &[
+            SpeechVerbosity::Brief,
+            SpeechVerbosity::Normal,
+            SpeechVerbosity::Detailed,
+        ]
     }
 }
 
@@ -297,6 +371,19 @@ pub struct AppConfig {
     pub theme: ThemeMode,
     pub default_timer_mode: TimerDisplayMode,
     pub auto_start_on_folder_drop: bool,
+    pub ui_mode: UiMode,
+    pub ui_mode_explicitly_set: bool,
+    pub ui_scale: f32,
+    pub reduce_motion: bool,
+    pub high_contrast: bool,
+    pub speech_enabled: bool,
+    pub speech_rate: f32,
+    pub speech_verbosity: SpeechVerbosity,
+    pub earcons_enabled: bool,
+    pub earcon_volume: f32,
+    pub progress_tick_percent: u32,
+    pub pane_left_width: f32,
+    pub pane_right_width: f32,
     pub window_width: f32,
     pub window_height: f32,
     pub window_x: Option<f32>,
@@ -325,6 +412,7 @@ pub struct AppConfig {
     pub stereo_only: bool,
     pub generate_night_mode: bool,
     pub mux_final_mkv: bool,
+    pub include_commentary: bool,
     pub output_format: OutputFormat,
     pub audio_bitrate_kbps: u32,
     pub surround_bitrate_kbps: u32,
@@ -343,7 +431,10 @@ pub struct AppConfig {
     pub log_to_file: bool,
     pub log_dir: String,
     pub log_filename_pattern: String,
+    pub log_font_family: String,
+    pub log_font_size: f32,
     pub ad_filename_pattern: String,
+    pub mkv_ad_track_pattern: String,
     pub custom_output_dir: String,
     pub custom_mkv_dir: String,
 }
@@ -354,6 +445,19 @@ impl Default for AppConfig {
             theme: ThemeMode::System,
             default_timer_mode: TimerDisplayMode::Elapsed,
             auto_start_on_folder_drop: false,
+            ui_mode: UiMode::Studio,
+            ui_mode_explicitly_set: false,
+            ui_scale: 1.0,
+            reduce_motion: false,
+            high_contrast: false,
+            speech_enabled: true,
+            speech_rate: 1.0,
+            speech_verbosity: SpeechVerbosity::Normal,
+            earcons_enabled: true,
+            earcon_volume: 0.7,
+            progress_tick_percent: 10,
+            pane_left_width: 440.0,
+            pane_right_width: 380.0,
             window_width: DEFAULT_WINDOW_WIDTH,
             window_height: DEFAULT_WINDOW_HEIGHT,
             window_x: None,
@@ -379,6 +483,7 @@ impl Default for AppConfig {
             stereo_only: false,
             generate_night_mode: true,
             mux_final_mkv: false,
+            include_commentary: true,
             output_format: OutputFormat::M4a,
             audio_bitrate_kbps: 256,
             surround_bitrate_kbps: 640,
@@ -396,7 +501,10 @@ impl Default for AppConfig {
             log_to_file: true,
             log_dir: String::new(),
             log_filename_pattern: DEFAULT_LOG_FILENAME_PATTERN.to_string(),
+            log_font_family: default_log_font_family().to_string(),
+            log_font_size: 11.5,
             ad_filename_pattern: DEFAULT_AD_FILENAME_PATTERN.to_string(),
+            mkv_ad_track_pattern: DEFAULT_MKV_AD_TRACK_PATTERN.to_string(),
             custom_output_dir: String::new(),
             custom_mkv_dir: String::new(),
         }
@@ -748,6 +856,114 @@ impl AppConfig {
         format!("{}{}{}", stem, preview_suffix, ext)
     }
 
+    /// Detects country (`US` / `UK`) and `New` / `New Description` from an AD track label and filename stem.
+    pub fn infer_ad_country_and_new(label: &str, stem: &str) -> (Option<&'static str>, bool) {
+        let mut is_us = false;
+        let mut is_uk = false;
+        let mut is_new = false;
+        for src in [label, stem] {
+            for tok in src.split(|c: char| !c.is_ascii_alphanumeric()) {
+                if tok.is_empty() {
+                    continue;
+                }
+                match tok.to_ascii_lowercase().as_str() {
+                    "us" | "usa" => is_us = true,
+                    "uk" | "gb" => is_uk = true,
+                    "new" => is_new = true,
+                    _ => {}
+                }
+            }
+        }
+        let country = if is_us && !is_uk {
+            Some("US")
+        } else if is_uk && !is_us {
+            Some("UK")
+        } else if is_us {
+            Some("US")
+        } else {
+            None
+        };
+        (country, is_new)
+    }
+
+    /// Resolves MKV track names for one or more AD tracks using `mkv_ad_track_pattern`.
+    /// Default pattern `"AD, Stereo{tag_paren}"` produces:
+    /// - Single US track (not New): `AD, Stereo (US)`
+    /// - Single UK track (not New): `AD, Stereo (UK)`
+    /// - Track with `New` / `New Description`: `AD, Stereo (US New)` / `AD, Stereo (UK New)`
+    /// - Multiple tracks in the same country without `New`: `AD, Stereo (US 1)`, `AD, Stereo (US 2)`
+    pub fn resolve_ad_mkv_track_names(&self, tracks: &[(String, String)]) -> Vec<String> {
+        let parsed: Vec<(Option<&'static str>, bool)> = tracks
+            .iter()
+            .map(|(lbl, stem)| Self::infer_ad_country_and_new(lbl, stem))
+            .collect();
+
+        let raw_pat = if self.mkv_ad_track_pattern.trim().is_empty() {
+            DEFAULT_MKV_AD_TRACK_PATTERN
+        } else {
+            self.mkv_ad_track_pattern.trim()
+        };
+
+        let mut out = Vec::with_capacity(tracks.len());
+        for (idx, (lbl, _stem)) in tracks.iter().enumerate() {
+            let (country, is_new) = parsed[idx];
+            let group_total = parsed
+                .iter()
+                .filter(|&&(c, n)| c == country && n == is_new)
+                .count();
+            let group_ordinal = parsed[..=idx]
+                .iter()
+                .filter(|&&(c, n)| c == country && n == is_new)
+                .count();
+
+            let num_str = if group_total > 1 {
+                group_ordinal.to_string()
+            } else {
+                String::new()
+            };
+            let new_str = if is_new { "New" } else { "" };
+            let country_str = country.unwrap_or("");
+
+            let mut tag_parts: Vec<String> = Vec::new();
+            if !country_str.is_empty() {
+                tag_parts.push(country_str.to_string());
+            }
+            if !new_str.is_empty() {
+                tag_parts.push(new_str.to_string());
+            }
+            if !num_str.is_empty() {
+                tag_parts.push(num_str.clone());
+            }
+            let tag = tag_parts.join(" ");
+            let tag_paren = if tag.is_empty() {
+                String::new()
+            } else {
+                format!(" ({})", tag)
+            };
+
+            let mut name = raw_pat
+                .replace("{tag_paren}", &tag_paren)
+                .replace("{tag}", &tag)
+                .replace("{country}", country_str)
+                .replace("{new}", new_str)
+                .replace("{num}", &num_str)
+                .replace("{index}", &(idx + 1).to_string())
+                .replace("{label}", lbl.trim());
+
+            // Clean up empty parentheses/double spaces when optional tokens resolve empty
+            name = name
+                .replace("()", "")
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ");
+            if name.is_empty() {
+                name = format!("AD, Stereo{}", tag_paren);
+            }
+            out.push(name);
+        }
+        out
+    }
+
     /// Resolves the output directory for session logs.
     /// Defaults to the directory containing the movie/MKV file when `log_dir` is blank.
     /// Supports optional tokens in custom `log_dir`: `{mkv_dir}`, `{output_dir}`, `{date}`, `{year}`, `{month}`, `{day}`, `{title}`.
@@ -855,9 +1071,40 @@ impl AppConfig {
         if self.log_filename_pattern.trim().is_empty() {
             self.log_filename_pattern = DEFAULT_LOG_FILENAME_PATTERN.to_string();
         }
+        if self.log_font_family.trim().is_empty() {
+            self.log_font_family = default_log_font_family().to_string();
+        }
+        if !self.log_font_size.is_finite() {
+            self.log_font_size = 11.5;
+        }
+        self.log_font_size = self.log_font_size.clamp(9.0, 20.0);
         if self.ad_filename_pattern.trim().is_empty() {
             self.ad_filename_pattern = DEFAULT_AD_FILENAME_PATTERN.to_string();
         }
+        if self.mkv_ad_track_pattern.trim().is_empty() {
+            self.mkv_ad_track_pattern = DEFAULT_MKV_AD_TRACK_PATTERN.to_string();
+        }
+        if !self.ui_scale.is_finite() {
+            self.ui_scale = 1.0;
+        }
+        self.ui_scale = self.ui_scale.clamp(0.85, 4.0);
+        if !self.speech_rate.is_finite() {
+            self.speech_rate = 1.0;
+        }
+        self.speech_rate = self.speech_rate.clamp(0.5, 2.5);
+        if !self.earcon_volume.is_finite() {
+            self.earcon_volume = 0.7;
+        }
+        self.earcon_volume = self.earcon_volume.clamp(0.0, 1.0);
+        self.progress_tick_percent = self.progress_tick_percent.clamp(5, 50);
+        if !self.pane_left_width.is_finite() {
+            self.pane_left_width = 440.0;
+        }
+        self.pane_left_width = self.pane_left_width.clamp(300.0, 640.0);
+        if !self.pane_right_width.is_finite() {
+            self.pane_right_width = 380.0;
+        }
+        self.pane_right_width = self.pane_right_width.clamp(280.0, 640.0);
         self.sanitize_window_geometry();
     }
 

@@ -2,6 +2,41 @@ use std::env;
 use std::fs;
 use std::path::PathBuf;
 
+const WINDOWS_MANIFEST_XML: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+    <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
+        <security>
+            <requestedPrivileges>
+                <requestedExecutionLevel level="asInvoker" uiAccess="false" />
+            </requestedPrivileges>
+        </security>
+    </trustInfo>
+    <compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1">
+        <application>
+            <supportedOS Id="{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}" />
+        </application>
+    </compatibility>
+    <application xmlns="urn:schemas-microsoft-com:asm.v3">
+        <windowsSettings>
+            <dpiAware xmlns="http://schemas.microsoft.com/SMI/2005/WindowsSettings">true/pm</dpiAware>
+            <dpiAwareness xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">PerMonitorV2</dpiAwareness>
+            <heapType xmlns="http://schemas.microsoft.com/SMI/2020/WindowsSettings">SegmentHeap</heapType>
+        </windowsSettings>
+    </application>
+    <dependency>
+        <dependentAssembly>
+            <assemblyIdentity
+                type="win32"
+                name="Microsoft.Windows.Common-Controls"
+                version="6.0.0.0"
+                processorArchitecture="*"
+                publicKeyToken="6595b64144ccf1df"
+            />
+        </dependentAssembly>
+    </dependency>
+</assembly>
+"#;
+
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=assets/icon.ico");
@@ -17,19 +52,24 @@ fn main() {
     let ico_bytes = fs::read(&ico_path)
         .unwrap_or_else(|e| panic!("failed to read {}: {}", ico_path.display(), e));
 
-    let res_bytes = ico_to_win32_res(&ico_bytes);
+    let res_bytes = build_win32_res(&ico_bytes);
     let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR"));
     let res_path = out_dir.join("admaster_icon.res");
     fs::write(&res_path, res_bytes)
         .unwrap_or_else(|e| panic!("failed to write {}: {}", res_path.display(), e));
 
+    let target_env = env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
+    if target_env == "msvc" {
+        println!("cargo:rustc-link-arg-bin=admaster=/MANIFEST:NO");
+        println!("cargo:rustc-link-arg-bin=admaster-cli=/MANIFEST:NO");
+    }
     println!("cargo:rustc-link-arg-bin=admaster={}", res_path.display());
     println!("cargo:rustc-link-arg-bin=admaster-cli={}", res_path.display());
 }
 
-/// Converts a standard `.ico` file into a 32-bit Windows PE `.res` resource stream
-/// containing `RT_ICON` (type 3) entries and an `RT_GROUP_ICON` (type 14, ID 1) directory.
-fn ico_to_win32_res(ico: &[u8]) -> Vec<u8> {
+/// Converts a standard `.ico` file and the Windows application manifest (ComCtl32 v6,
+/// PerMonitorV2 DPI, SegmentHeap) into a 32-bit Windows PE `.res` resource stream.
+fn build_win32_res(ico: &[u8]) -> Vec<u8> {
     assert!(ico.len() >= 6, "icon.ico too small");
     let reserved = u16::from_le_bytes([ico[0], ico[1]]);
     let ico_type = u16::from_le_bytes([ico[2], ico[3]]);
@@ -72,6 +112,15 @@ fn ico_to_win32_res(ico: &[u8]) -> Vec<u8> {
     }
 
     write_res_record(&mut res, 14, 1, 0x1030, 0x0409, &grp_dir);
+    // RT_MANIFEST (type 24), ID 1: declares ComCtl32 v6 (TaskDialogIndirect) + PerMonitorV2 DPI
+    write_res_record(
+        &mut res,
+        24,
+        1,
+        0x1030,
+        0x0409,
+        WINDOWS_MANIFEST_XML.as_bytes(),
+    );
 
     res
 }

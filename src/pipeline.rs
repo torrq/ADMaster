@@ -1668,16 +1668,23 @@ pub fn process_explicit_inputs(
                 .unwrap_or(false)
         {
             let main_stereo = out_dir.join(format!("{} (Stereo){}{}", base_title, suffix, ext));
-            let mut ad_stereos = Vec::new();
-            for res in &ad_results {
-                let label_prefix = if ad_results.len() == 1 {
-                    format!("{}-AD", base_title)
-                } else {
-                    format!("{}-AD [{}]", base_title, res.name)
-                };
-                let ad_s = out_dir.join(format!("{} (Stereo){}{}", label_prefix, suffix, ext));
-                if ad_s.exists() {
-                    ad_stereos.push(ad_s);
+            let track_inputs: Vec<(String, String)> = ad_results
+                .iter()
+                .map(|res| {
+                    let stem = res
+                        .source_path
+                        .file_stem()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("")
+                        .to_string();
+                    (res.name.clone(), stem)
+                })
+                .collect();
+            let resolved_names = config.resolve_ad_mkv_track_names(&track_inputs);
+            let mut ad_stereos: Vec<(PathBuf, String)> = Vec::new();
+            for (res, mkv_track_name) in ad_results.iter().zip(resolved_names.into_iter()) {
+                if let Some(ad_s) = res.deliverables.first().filter(|p| p.exists()) {
+                    ad_stereos.push((ad_s.clone(), mkv_track_name));
                 }
             }
 
@@ -1705,6 +1712,9 @@ pub fn process_explicit_inputs(
                 } else if let Some(ref mkvmerge_bin) = tools.mkvmerge {
                     emit_log("\n=== MULTIPLEXING FINAL MKV ===".to_string());
                     emit_log(format!("  Output: {}", target_mkv.display()));
+                    for (_, tname) in &ad_stereos {
+                        emit_log(format!("  MKV AD Track Name: {}", tname));
+                    }
                     tracker.begin_task(
                         3,
                         "Step 4 of 4 -- Building Final MKV",
@@ -1717,6 +1727,7 @@ pub fn process_explicit_inputs(
                         ref_path,
                         &main_stereo,
                         &ad_stereos,
+                        config.include_commentary,
                         &target_mkv,
                         cancel_flag,
                         |f| tracker.update_frac("Merging video & synced audio into final MKV...", f),

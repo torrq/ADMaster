@@ -6,7 +6,7 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
 
     match parse_cli_args_headless(&args, &cfg) {
-        CliAction::LaunchGui(_) => {
+        CliAction::LaunchGui { .. } => {
             std::process::exit(0);
         }
         CliAction::PrintAndExit(code, msg) => {

@@ -1,14 +1,19 @@
 # ADMaster -- Pure-Rust Studio & DSP Architecture Guidelines
 
-## 1. Repository Architecture (`v2.0.5`)
+## 1. Repository Architecture (`v3.0.0`)
 
-**ADMaster** is a pure-Rust desktop GUI studio (`admaster`) and headless CLI (`admaster-cli`) built with `egui` / `eframe`, `rustfft`, `rayon`, and external `ffmpeg` / `ffprobe` / `mkvmerge` subprocesses. Legacy Python sync scripts and DescribeAlign were retired in `v2.0.0`.
+**ADMaster** is a pure-Rust GPU-accelerated desktop GUI studio (`admaster`) and headless CLI (`admaster-cli`) built with `gpui-fast` (`gpui-kit` / `gpui-component`), `rustfft`, `rayon`, AccessKit + TTS/earcons, and external `ffmpeg` / `ffprobe` / `mkvmerge` subprocesses. Legacy Python sync scripts and DescribeAlign were retired in `v2.0.0`, and `egui` / `eframe` were replaced by `gpui-fast` in `v3.0.0`.
 
 ### Core Rust Modules (`src/`)
-* **`src/main.rs` & `src/lib.rs`**: GUI entry point, native HiDPI icon rasterization via `resvg`, and release unit test suite.
+* **`src/main.rs` & `src/lib.rs`**: GUI entry point (`gpui_app::run`) with `--mode <studio|simple|blind>` support and release unit test suite.
 * **`src/bin/admaster_cli.rs` & `src/cli.rs`**: Standalone zero-GUI CLI (`--no-default-features`), argument parser, JSON reporting, and terminal dual-meter progress display.
-* **`src/app.rs`**: Desktop GUI (`egui` / `eframe`) featuring vertical Step 1 / Step 2 drag-and-drop staging, async `ffprobe` "Match Against" stream inspector, live output filename previews, 4-stage live progress dashboard with dual Overall/Current Task meters and clickable `Elapsed <-> ETA` timers, instant subprocess cancellation, filterable/searchable Text Log, and full-height two-pane Settings (including Appearance & Logs naming templates).
-* **`src/visual_ui.rs`**: Layout C Friendly Report Card (Sync Summary banner with verdict badge, 4-card sync checklist, visual Movie Structure Map filmstrip, interactive hover alignment curve / anchor inspector, and Output Files Ready with Reveal/Open Folder actions).
+* **`src/ui_model.rs`**: Pure-Rust view model (`JobUiModel`, ETA invariants, `TrackStory`, `SpotCheckItem`, spoken formatting, `ModelNotice`, drag-and-drop staging, and platform Reveal/Open actions) shared identically across Studio, Simple, and Blind modes.
+* **`src/gpui_app/`**: GPU-accelerated GPUI-Fast front end:
+  * `mod.rs`: `AdmasterRoot` shell, sticky top bar, `Stage -> Sync -> Review -> Done` stepper, global & Blind-mode shortcuts (`Ctrl+Alt+B`), AccessKit `LiveRegion` mounts, and first-launch screen-reader prompt.
+  * `studio.rs` & `charts.rs`: Responsive Studio workspace (`Compact` / `Regular` / `Wide`), GPU `canvas` Movie Structure Map & Alignment Curve, Spot-Check checklist, Output Files Ready, and `uniform_list` virtualized Live Log.
+  * `simple.rs`: Streamlined big-button wizard (`>= 96px` controls, auto-discovered sibling AD, Night Mode toggle, `ProgressCircle` + spoken ETA, Play Result / Open Folder).
+  * `blind.rs`: Zero-vision keyboard + audio wizard with WCAG AAA high-contrast 7:1 mirror, >=24pt text, AccessKit metadata, rising progress chimes (earcons), TTS announcements, and single-key workflow shortcuts.
+  * `settings.rs`, `assets.rs`, `theme.rs`, `speech.rs`, `ui_widgets.rs`: Complete Settings & About panes, Lucide SVG assets, breakpoint/contrast themes, non-blocking TTS + `rodio`/`spd-say` earcons, and shared UI primitives.
 * **`src/config.rs`**: Cross-platform `config.toml` persistence (`directories`), `PalMode` / `SyncMode`, log directory & token-based `log_filename_pattern` formatting, and external tool path discovery.
 * **`src/media.rs`**: Async `ffprobe` media & audio stream probing (`probe_audio_streams`), cancellable subprocess runner (`run_cancellable_command` with instant `child.kill()` + partial file cleanup), live FFmpeg `-progress pipe:1` and `mkvmerge` progress parsing, atomic pre-decoding (`_tmp.wav` -> `os::rename`), and `-rf64 auto` WAV handling.
 * **`src/pipeline.rs`**: End-to-end movie & batch orchestration, PAL speed probing, single-offset vs. non-linear warp dispatch, gap filling, ITU-R BS.775 stereo downmixing, EBU R128 Night Mode encoding, MKVMerge multiplexing, and session logging (defaults to source MKV directory).
@@ -35,7 +40,7 @@ cargo build --release --locked --bins
 cargo check --release --locked --no-default-features --bin admaster-cli
 ```
 * **Lockfile Rule**: Whenever bumping `version` in `Cargo.toml` or updating dependencies, run `cargo test --release` first to sync `Cargo.lock`, then commit both `Cargo.toml` and `Cargo.lock` so `--locked` CI builds pass.
-* **Cross-Platform GUI/CLI Rule**: Keep GUI crates (`eframe`, `egui`, `resvg`, `rfd`) strictly behind `#[cfg(feature = "gui")]` so headless `admaster-cli --no-default-features` always compiles cleanly on Windows, Linux, and macOS.
+* **Cross-Platform GUI/CLI Rule**: Keep GUI/audio/speech crates (`gpui-kit`, `rfd`, `tts`, `rodio`) strictly behind `#[cfg(feature = "gui")]` so headless `admaster-cli --no-default-features` always compiles cleanly on Windows, Linux, and macOS.
 
 ---
 

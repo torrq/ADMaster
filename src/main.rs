@@ -1,21 +1,23 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-pub use admaster::{cli, config, dsp, media, pipeline};
+pub use admaster::{cli, config, dsp, media, pipeline, ui_model};
 
-pub mod app;
-pub mod icon_svg;
-pub mod visual_ui;
+#[cfg(feature = "gui")]
+pub mod gpui_app;
 
-use app::ADMasterApp;
 use cli::{attach_parent_console_if_windows, execute_headless, parse_cli_args, CliAction};
 
-fn main() -> eframe::Result<()> {
+#[cfg(feature = "gui")]
+fn main() {
     let mut initial_cfg = config::AppConfig::load();
     initial_cfg.sanitize_window_geometry();
 
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let initial_target = match parse_cli_args(&args, &initial_cfg) {
-        CliAction::LaunchGui(target) => target,
+    let (initial_target, mode_override) = match parse_cli_args(&args, &initial_cfg) {
+        CliAction::LaunchGui {
+            target,
+            mode_override,
+        } => (target, mode_override),
         CliAction::PrintAndExit(code, msg) => {
             attach_parent_console_if_windows();
             if code == 0 {
@@ -43,34 +45,12 @@ fn main() -> eframe::Result<()> {
         }
     };
 
-    let has_saved_pos = initial_cfg.has_saved_window_position();
-    let window_title = format!(
-        "ADMaster -- Audio Description Sync & Mastering Engine v{}",
-        env!("CARGO_PKG_VERSION")
-    );
-    let mut viewport = eframe::egui::ViewportBuilder::default()
-        .with_title(window_title)
-        .with_inner_size([initial_cfg.window_width, initial_cfg.window_height])
-        .with_min_inner_size([config::MIN_WINDOW_WIDTH, config::MIN_WINDOW_HEIGHT])
-        .with_drag_and_drop(true);
-    if let Ok(icon) = icon_svg::rasterize_icon_svg(include_bytes!("../assets/icon.svg"), 256) {
-        viewport = viewport.with_icon(std::sync::Arc::new(icon));
-    }
-    if let (Some(x), Some(y)) = (initial_cfg.window_x, initial_cfg.window_y) {
-        viewport = viewport.with_position([x, y]);
+    if let Some(mode) = mode_override {
+        initial_cfg.ui_mode = mode;
+        initial_cfg.ui_mode_explicitly_set = true;
     }
 
-    let native_options = eframe::NativeOptions {
-        viewport,
-        centered: !has_saved_pos,
-        ..Default::default()
-    };
-
-    eframe::run_native(
-        "ADMaster",
-        native_options,
-        Box::new(move |cc| Ok(Box::new(ADMasterApp::new(cc, initial_cfg, initial_target)))),
-    )
+    gpui_app::run(initial_cfg, initial_target);
 }
 
 #[cfg(test)]
@@ -311,6 +291,49 @@ mod tests {
                 ""
             ),
             "Example Movie - Narrator [FLAC Lossless PAL] (Stereo).flac"
+        );
+    }
+
+    #[test]
+    fn test_mkv_ad_track_tagging() {
+        let mut cfg = AppConfig::default();
+        let us_uk = cfg.resolve_ad_mkv_track_names(&[
+            ("Movie US AD".to_string(), "Movie.US.AD".to_string()),
+            ("Movie UK AD".to_string(), "Movie.UK.AD".to_string()),
+        ]);
+        assert_eq!(us_uk, vec!["AD, Stereo (US)", "AD, Stereo (UK)"]);
+
+        let new_tracks = cfg.resolve_ad_mkv_track_names(&[
+            ("Movie US New Description".to_string(), "Movie.US.New".to_string()),
+            ("Movie UK New".to_string(), "Movie.UK.New.AD".to_string()),
+        ]);
+        assert_eq!(
+            new_tracks,
+            vec!["AD, Stereo (US New)", "AD, Stereo (UK New)"]
+        );
+
+        let multi_us = cfg.resolve_ad_mkv_track_names(&[
+            ("US Track A".to_string(), "Movie.US.A".to_string()),
+            ("US Track B".to_string(), "Movie.US.B".to_string()),
+            ("US New".to_string(), "Movie.US.New".to_string()),
+        ]);
+        assert_eq!(
+            multi_us,
+            vec![
+                "AD, Stereo (US 1)",
+                "AD, Stereo (US 2)",
+                "AD, Stereo (US New)",
+            ]
+        );
+
+        let single_plain =
+            cfg.resolve_ad_mkv_track_names(&[("Narrator".to_string(), "Movie_AD".to_string())]);
+        assert_eq!(single_plain, vec!["AD, Stereo"]);
+
+        cfg.mkv_ad_track_pattern = "AD{tag_paren}".to_string();
+        assert_eq!(
+            cfg.resolve_ad_mkv_track_names(&[("UK".to_string(), "Movie.UK".to_string())]),
+            vec!["AD (UK)"]
         );
     }
 

@@ -1,0 +1,56 @@
+# Changelog
+
+All notable changes to **ADMaster** are documented in this file.
+
+## [3.0.0] - 2026-12-09 (Unpublished / Active Development)
+
+### Major Architecture & GPU UI Migration (`gpui-fast`)
+* **Replaced `egui` / `eframe` with `gpui-fast` (`gpui-kit = "=0.13.0"`)**: Rebuilt the entire desktop studio on a GPU-accelerated retained/immediate hybrid engine (`src/gpui_app/`) backed by a shared pure-Rust view model (`src/ui_model.rs`) while keeping headless `admaster-cli` 100% GUI-free (`--no-default-features`).
+* **Three Dedicated Workspace Modes (`--mode studio|simple|blind` or `Ctrl+Alt+B`)**:
+  * **Studio Mode (`src/gpui_app/studio.rs`, `charts.rs`)**: Responsive `Compact` (`< 900px`), `Regular` (`900..=1400px`), and `Wide` (`> 1400px`) layouts with GPU `canvas` Movie Structure Map & Alignment Offset Curve, linked vertical hover crosshairs with live offset/confidence/segment readouts, Spot-Check checklist, Output Files Ready with Reveal/Open, and virtualized `uniform_list` Live Text Log with search, filters, and Auto-scroll.
+  * **Simple Mode (`src/gpui_app/simple.rs`)**: Streamlined big-button wizard (`>= 96px` controls) with automatic sibling AD discovery, a single Night Mode toggle, `ProgressCircle` with spoken ETA, and Play Result / Open Folder actions.
+  * **Blind Mode (`src/gpui_app/blind.rs`, `speech.rs`)**: Zero-vision keyboard + voice + audio workflow featuring WCAG AAA 7:1 high-contrast mirror (`>= 24pt` text), AccessKit `LiveRegion` announcements, OS TTS voice feedback, synthesized `rodio` rising progress chimes (earcons), first-launch screen-reader detection banner, and single-key workflow shortcuts (`O`, `A`, `S`, `P`, `R`, `T`, `L`, `F`, `+`, `-`, `F1`, double-`Esc` cancel).
+* **Refined Command Ribbon Top Bar & Format Select Box**:
+  * Single-row top chrome with full-color `ADMaster` app logo (`img()` RGBA rendering), **Mode Dropdown** (`Studio Mode`, `Simple Mode`, `Blind Mode`), `Open Movie...`, compact `Cancel` during active jobs, and icon-only Theme / Settings / About utilities.
+  * Clean single-line Studio Control Strip with **Match** & **Speed** dropdown select boxes, auto-collapsing **Deliverables** (`inline` chips at `>= 1080px`, `Options (N)` popover below `1080px`), and a **Format Select Box** featuring custom color-coded Square-Tag audio format icons (`M4A`, `WAV`, `W64`, `FLAC`, `MP3`, `AC3`, `EAC3`, `OPUS`) organized into **Delivery**, **Lossless**, and **Broadcast** groups with an integrated bitrate picker.
+  * Moved the 4-stage stepper (`Stage -> Sync -> Review -> Done`) into the bottom status footer with Lucide stage icons and check icons (removing `[OK]` text) and fixed stage state so running jobs stay on `Sync` until finished.
+  * Added **Start Over** in Studio setup and post-run headers; temporarily removed incomplete Batch Mode UI entry points until batch workflows are redesigned.
+
+### MKV Multiplexing, AD Track Tagging & Commentary Support
+* **Automatic MKV AD Track Tagging (`src/config.rs`, `src/media.rs`, `src/pipeline.rs`)**:
+  * Detects country (`US`, `UK`) and `New` / `New Description` tokens from AD track labels and filenames, automatically naming multiplexed MKV tracks:
+    * Single US track (without New): `AD, Stereo (US)`
+    * Single UK track (without New): `AD, Stereo (UK)`
+    * Tracks with New / New Description: `AD, Stereo (US New)` / `AD, Stereo (UK New)`
+    * Multiple tracks in the same country without New: `AD, Stereo (US 1)`, `AD, Stereo (US 2)`
+  * Added configurable `mkv_ad_track_pattern` syntax (default `"AD, Stereo{tag_paren}"`) with presets, token insertion (`{tag_paren}`, `{tag}`, `{country}`, `{new}`, `{num}`, `{index}`, `{label}`), live multi-scenario preview, and unit tests (`test_mkv_ad_track_tagging`).
+* **Include Commentary Tracks (On by Default)**:
+  * Added `include_commentary: bool` (default `true`) and updated `mux_final_mkv` to inspect `mkvmerge -J` `flag_commentary` / `"commentary"` track names and preserve existing commentary audio streams in multiplexed MKV outputs.
+* **Custom Deliverable Path Lookup in MKV Muxing**:
+  * `pipeline.rs` now pulls the actual rendered Stereo deliverable path from `res.deliverables` rather than assuming the default filename pattern.
+
+### Settings Reorganization & Text Log Customization
+* **8 Focused Settings Categories (`src/ui_model.rs`, `src/gpui_app/settings.rs`)**:
+  * Reorganized Settings into **Alignment & Warping**, **Format & Encoding**, **Output Naming & AD Tags**, **MKV & Commentary**, **Tools & Folders**, **Text Log & Session Logs**, **UI, Theme & Scratch**, and **Voice & Audio Cues**.
+  * Restored fine-stepping `-`/`+` controls for Anchors, Min Confidence, Crossfade, Discontinuity Cut Threshold, CPU Threads, Night Mode LUFS & True Peak Ceiling (`target_tp`), `ref_stream` input with `Auto` clear, `Preview Test Render` duration pills, resolved tool paths with `Auto`/`Use Default`/`Use MKV Folder` clear buttons, `--clean-scratch`, `Debug Mode`, and full resolved log path previews.
+* **Text Log Font & Sizing + Layout Fix**:
+  * Added configurable `log_font_family` (defaulting to `Consolas` on Windows and `monospace` on macOS/Linux) and `log_font_size` (`9pt - 20pt`, default `11.5pt`) in **Text Log & Session Logs**.
+  * Fixed the `Text Log` tab height collapse below `1400px` by removing the nested outer scroll container around `uniform_list` and assigning fixed uniform row heights.
+
+### Windows Platform & Build Fixes
+* **ComCtl32 v6 Application Manifest (`build.rs`)**: Embedded `RT_MANIFEST` (ID `1`) declaring `Microsoft.Windows.Common-Controls` `6.0.0.0`, `PerMonitorV2` DPI awareness, and `SegmentHeap` alongside the application icon (passing `/MANIFEST:NO` on MSVC) to fix `TaskDialogIndirect` entry-point startup errors on Windows.
+* **Native OS Window Title & Full-Color App Icon**: Configured `TitlebarOptions::title`, `window.set_window_title(...)`, and `app_id: Some("admaster")`, and switched `app_logo_svg` from monochrome `svg()` to full-color RGBA `img(APP_ICON_SVG_PATH)`.
+
+---
+
+## [2.0.5] - 2026-12-08
+* Fixed Windows **Reveal** button in Output Files Ready so Explorer selects the actual output file rather than falling back to Documents.
+
+## [2.0.4] - 2026-12-08
+* Fixed all-channel mono folddown during surround analysis, added customizable AD output filename syntax (`ad_filename_pattern`), and added non-overwriting `-1`, `-2` suffixing for existing session log files.
+
+## [2.0.3] - 2026-12-07
+* Improved acoustic cut-point pinpointing, seamless Master Audio gap fills, calibrated confidence reporting, folder staging, and UI polish.
+
+## [2.0.2] - 2026-12-06
+* Added configurable output formats (`M4A`, `WAV`, `W64`, `FLAC`, `MP3`, `AC3`, `EAC3`, `Opus`) and stereo / 5.1 surround bitrates.

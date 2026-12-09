@@ -1,4 +1,4 @@
-use crate::config::{AppConfig, OutputFormat, PalMode, SyncMode};
+use crate::config::{AppConfig, OutputFormat, PalMode, SyncMode, UiMode};
 use crate::pipeline::{spawn_pipeline_job, JobTarget, MovieJobReport, PipelineEvent};
 use crossbeam_channel::unbounded;
 use std::io::{IsTerminal, Write};
@@ -9,7 +9,10 @@ use std::sync::Arc;
 #[derive(Debug, Clone)]
 #[allow(clippy::large_enum_variant)]
 pub enum CliAction {
-    LaunchGui(Option<JobTarget>),
+    LaunchGui {
+        target: Option<JobTarget>,
+        mode_override: Option<UiMode>,
+    },
     RunHeadless {
         target: JobTarget,
         config: AppConfig,
@@ -66,11 +69,15 @@ fn parse_cli_args_with_mode(
         return if force_headless {
             CliAction::PrintAndExit(0, help_text(true))
         } else {
-            CliAction::LaunchGui(None)
+            CliAction::LaunchGui {
+                target: None,
+                mode_override: None,
+            }
         };
     }
 
     let mut headless = force_headless;
+    let mut mode_override: Option<UiMode> = None;
     let mut config = base_cfg.clone();
     let mut batch_mode = false;
     let mut no_render = false;
@@ -226,6 +233,21 @@ fn parse_cli_args_with_mode(
             "--wav" => {
                 headless = true;
                 config.set_output_format(OutputFormat::Wav);
+            }
+            "--mode" => {
+                let v = need_val!();
+                match UiMode::from_cli(v) {
+                    Some(m) => mode_override = Some(m),
+                    None => {
+                        return CliAction::PrintAndExit(
+                            2,
+                            format!(
+                                "Unsupported --mode '{}'. Supported: studio, simple, blind",
+                                v
+                            ),
+                        );
+                    }
+                }
             }
             "--format" => {
                 headless = true;
@@ -448,7 +470,10 @@ fn parse_cli_args_with_mode(
     };
 
     if !headless {
-        return CliAction::LaunchGui(target);
+        return CliAction::LaunchGui {
+            target,
+            mode_override,
+        };
     }
 
     let Some(target) = target else {
@@ -580,6 +605,7 @@ Core Modes & Discovery:\n\
   -r, --ref <PATH>          Explicit reference audio/video file (MKV, DTS, AC3, FLAC, WAV)\n\
   -a, --ad <PATH...>        Explicit AD audio file(s) (or LABEL=PATH)\n\
   --ref-stream <SELECTOR>   Reference audio stream selector (e.g. '0:a:0', '0:a:1', '1')\n\
+  --mode <UI_MODE>          Launch GUI in specified mode: studio, simple, or blind\n\
   --cli                     Run headlessly in terminal without opening the GUI window\n\n\
 Alignment & Warping Engine (Native Rust ADSync):\n\
   --anchors <N>             Number of 3-band FFT correlation anchors across timeline (Default: 100)\n\
