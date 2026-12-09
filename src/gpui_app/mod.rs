@@ -101,7 +101,9 @@ pub struct AdmasterRoot {
     pub assertive_announcement: SharedString,
     pub screen_reader_banner: bool,
     pub simple_show_details: bool,
+    pub about_show_license: bool,
     pub copied_hint: Option<(String, Instant)>,
+    pub playing_preview: Option<(String, u64, Instant)>,
     pub last_heartbeat_at: Option<Instant>,
     pub window_save_pending_at: Option<Instant>,
     pub last_saved_bounds: Option<(f32, f32, f32, f32)>,
@@ -265,7 +267,9 @@ impl AdmasterRoot {
             assertive_announcement: SharedString::default(),
             screen_reader_banner: show_sr_banner,
             simple_show_details: false,
+            about_show_license: false,
             copied_hint: None,
+            playing_preview: None,
             last_heartbeat_at: None,
             window_save_pending_at: None,
             last_saved_bounds: None,
@@ -341,7 +345,17 @@ impl AdmasterRoot {
                         }
                     }
 
-                    if probe_changed || had_notices || root.model.is_running {
+                    let mut preview_cleared = false;
+                    if let Some((_, pid, started)) = root.playing_preview {
+                        if started.elapsed() >= Duration::from_secs_f64(8.8)
+                            || !root.speech.is_preview_playing(pid)
+                        {
+                            root.playing_preview = None;
+                            preview_cleared = true;
+                        }
+                    }
+
+                    if probe_changed || had_notices || root.model.is_running || preview_cleared {
                         cx.notify();
                     }
                 });
@@ -502,6 +516,45 @@ impl AdmasterRoot {
             .unwrap_or(false)
     }
 
+    pub fn is_spot_preview_playing(&self, tag: &str) -> bool {
+        self.playing_preview
+            .as_ref()
+            .map(|(t, pid, started)| {
+                t == tag
+                    && started.elapsed() < Duration::from_secs_f64(8.8)
+                    && self.speech.is_preview_playing(*pid)
+            })
+            .unwrap_or(false)
+    }
+
+    pub fn stop_spot_preview(&mut self, cx: &mut Context<Self>) {
+        self.speech.stop_preview_clip();
+        if self.playing_preview.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    pub fn toggle_spot_preview(
+        &mut self,
+        tag: String,
+        audio_path: PathBuf,
+        stream_selector: Option<String>,
+        center_sec: f64,
+        cx: &mut Context<Self>,
+    ) {
+        if self.is_spot_preview_playing(&tag) {
+            self.stop_spot_preview(cx);
+            return;
+        }
+        let ffmpeg_bin = admaster::media::ToolPaths::discover(&self.model.config).ffmpeg;
+        let start_sec = (center_sec - 1.5).max(0.0);
+        let id = self
+            .speech
+            .play_preview_clip(ffmpeg_bin, audio_path, stream_selector, start_sec, 8.0);
+        self.playing_preview = Some((tag, id, Instant::now()));
+        cx.notify();
+    }
+
     pub fn sync_input_from_config(
         &self,
         entity: &Entity<InputState>,
@@ -652,6 +705,8 @@ impl AdmasterRoot {
     }
 
     pub fn start_sync_with_announce(&mut self, cx: &mut Context<Self>) {
+        self.speech.stop_preview_clip();
+        self.playing_preview = None;
         if self.model.start_staged_job() {
             let title = self.model.live_movie_title.clone();
             self.announce_polite(format!("Starting sync for {}.", title), SpeechPriority::Interrupt);
@@ -1256,13 +1311,14 @@ impl Render for AdmasterRoot {
         let pal = AdPalette::for_config(&self.model.config, window_is_dark(window));
         let bp = Breakpoint::from_window(window);
         let win_w: f32 = window.viewport_size().width.into();
+        let win_h: f32 = window.viewport_size().height.into();
         let scale = eff_scale(&self.model.config);
         let ui_mode = self.model.config.ui_mode;
         let active_view = self.model.active_view;
 
         let main_body = match active_view {
             ActiveView::Settings => self.render_settings_view(&pal, bp, scale, cx).into_any_element(),
-            ActiveView::About => self.render_about_view(&pal, scale, cx).into_any_element(),
+            ActiveView::About => self.render_about_view(&pal, win_h, scale, cx).into_any_element(),
             ActiveView::Workspace => match ui_mode {
                 UiMode::Studio => self.render_studio_view(&pal, bp, win_w, scale, cx).into_any_element(),
                 UiMode::Simple => self.render_simple_view(&pal, scale, cx).into_any_element(),
@@ -1273,6 +1329,10 @@ impl Render for AdmasterRoot {
         div()
             .id("admaster-root")
             .track_focus(&self.focus_handle)
+            .when(
+                ui_mode == UiMode::Blind && active_view == ActiveView::Workspace,
+                |d| d.key_context("BlindWorkspace"),
+            )
             .flex()
             .flex_col()
             .size_full()
@@ -1518,18 +1578,18 @@ pub fn run(initial_cfg: AppConfig, initial_target: Option<JobTarget>) {
                 KeyBinding::new("ctrl-shift-o", OpenMovieFolder, None),
                 KeyBinding::new("cmd-shift-o", OpenMovieFolder, None),
                 KeyBinding::new("escape", EscapeAction, None),
-                KeyBinding::new("o", BlindPickMovie, None),
-                KeyBinding::new("a", BlindPickAd, None),
-                KeyBinding::new("s", BlindStart, None),
-                KeyBinding::new("p", BlindSpeakProgress, None),
-                KeyBinding::new("r", BlindSpeakResult, None),
-                KeyBinding::new("t", BlindNextSpotCheck, None),
-                KeyBinding::new("l", BlindReadLog, None),
-                KeyBinding::new("f", BlindOpenFolder, None),
-                KeyBinding::new("=", BlindRateUp, None),
-                KeyBinding::new("+", BlindRateUp, None),
-                KeyBinding::new("-", BlindRateDown, None),
-                KeyBinding::new("f1", BlindHelp, None),
+                KeyBinding::new("o", BlindPickMovie, Some("BlindWorkspace")),
+                KeyBinding::new("a", BlindPickAd, Some("BlindWorkspace")),
+                KeyBinding::new("s", BlindStart, Some("BlindWorkspace")),
+                KeyBinding::new("p", BlindSpeakProgress, Some("BlindWorkspace")),
+                KeyBinding::new("r", BlindSpeakResult, Some("BlindWorkspace")),
+                KeyBinding::new("t", BlindNextSpotCheck, Some("BlindWorkspace")),
+                KeyBinding::new("l", BlindReadLog, Some("BlindWorkspace")),
+                KeyBinding::new("f", BlindOpenFolder, Some("BlindWorkspace")),
+                KeyBinding::new("=", BlindRateUp, Some("BlindWorkspace")),
+                KeyBinding::new("+", BlindRateUp, Some("BlindWorkspace")),
+                KeyBinding::new("-", BlindRateDown, Some("BlindWorkspace")),
+                KeyBinding::new("f1", BlindHelp, Some("BlindWorkspace")),
             ]);
 
             let w = initial_cfg.window_width;

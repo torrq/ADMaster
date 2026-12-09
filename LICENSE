@@ -56,10 +56,13 @@ THIRD-PARTY SOFTWARE NOTICES AND ATTRIBUTIONS
 
 --------------------------------------------------------------------------------
 
-2. Rust Open-Source Dependencies (MIT / Apache-2.0)
-   * egui & eframe -- Copyright (c) Emil Ernerfeldt (https://github.com/emilk/egui)
-   * resvg & usvg -- Copyright (c) Yevhenii Reizner & Linebender (https://github.com/linebender/resvg)
-   * tiny-skia -- Copyright (c) Yevhenii Reizner & Linebender (https://github.com/linebender/tiny-skia)
+2. Rust Open-Source Dependencies (MIT / Apache-2.0 / ISC)
+   * GPUI Fast -- Copyright (c) Longbridge & Zed Industries (https://github.com/longbridge/gpui-fast)
+   * GPUI Kit -- Copyright (c) Longbridge (https://github.com/longbridge/gpui-kit)
+   * Lucide Icons (ISC) -- Copyright (c) Lucide Contributors (https://github.com/lucide-icons/lucide)
+   * AccessKit -- Copyright (c) The AccessKit Contributors (https://github.com/AccessKit/accesskit)
+   * tts-rs -- Copyright (c) Nolan Darilek (https://github.com/ndarilek/tts-rs)
+   * Rodio -- Copyright (c) RustAudio Contributors (https://github.com/RustAudio/rodio)
    * RustFFT -- Copyright (c) Elliott Mahler (https://github.com/ejmahler/RustFFT)
    * Rayon -- Copyright (c) Niko Matsakis and Josh Stone (https://github.com/rayon-rs/rayon)
    * rfd (Rusty File Dialog) -- Copyright (c) PolyMeilex (https://github.com/PolyMeilex/rfd)
@@ -68,7 +71,6 @@ THIRD-PARTY SOFTWARE NOTICES AND ATTRIBUTIONS
    * toml -- Copyright (c) Alex Crichton and Ed Page (https://github.com/toml-rs/toml)
    * Chrono -- Copyright (c) Kang Seonghoon and contributors (https://github.com/chronotope/chrono)
    * directories -- Copyright (c) Simon Ochsenreither (https://github.com/dirs-dev/directories-rs)
-   * winresource -- Copyright (c) Matthias Endler and contributors (https://github.com/mxre/winresource)
 
 3. External Command-Line Media Tools (Invoked as Subprocesses)
    * FFmpeg & FFprobe -- Copyright (c) The FFmpeg developers (https://github.com/FFmpeg/FFmpeg)

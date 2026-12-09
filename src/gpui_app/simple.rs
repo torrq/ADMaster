@@ -70,6 +70,7 @@ impl AdmasterRoot {
         };
         let can_start = self.model.can_start();
         let night = self.model.config.generate_night_mode;
+        let mux_mkv = self.model.config.mux_final_mkv;
 
         let err_banner = if self.model.last_was_error {
             let err = self.model.status_message.clone();
@@ -181,6 +182,53 @@ impl AdmasterRoot {
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.model.config.generate_night_mode =
                                     !this.model.config.generate_night_mode;
+                                let _ = this.model.config.save();
+                                cx.notify();
+                            })),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(scaled_px(12.0, scale))
+                    .p(scaled_px(16.0, scale))
+                    .rounded(px(12.0))
+                    .border_1()
+                    .border_color(pal.border)
+                    .bg(pal.surface)
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(scaled_px(12.0, scale))
+                            .child(lucide_icon(IconName::Film, 26.0 * scale, pal.accent))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .child(
+                                        div()
+                                            .text_size(scaled_px(16.0, scale))
+                                            .font_weight(gpui_kit::FontWeight::BOLD)
+                                            .text_color(pal.text_primary)
+                                            .child("Save inside a ready-to-play MKV movie"),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(scaled_px(13.0, scale))
+                                            .text_color(pal.text_muted)
+                                            .child("Adds the synced Audio Description directly into an MKV file (keeps original audio & commentary)."),
+                                    ),
+                            ),
+                    )
+                    .child(
+                        Switch::new("simple-mux-toggle")
+                            .checked(mux_mkv)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.model.config.mux_final_mkv =
+                                    !this.model.config.mux_final_mkv;
                                 let _ = this.model.config.save();
                                 cx.notify();
                             })),

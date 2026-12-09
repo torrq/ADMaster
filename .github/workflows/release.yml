@@ -48,9 +48,12 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y \
             libxkbcommon-dev \
+            libxkbcommon-x11-dev \
+            libxcb1-dev \
             libwayland-dev \
             libgl1-mesa-dev \
             libfontconfig1-dev \
+            libfreetype6-dev \
             libvulkan-dev \
             libx11-dev \
             libxcursor-dev \
@@ -193,28 +196,38 @@ jobs:
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v3
         with:
+          draft: true
+          name: ADMaster v3.0.1
           generate_release_notes: false
           body: |
-            ```text
-            ADMaster v3.0.0 Changelog
-            =========================
+            ## ADMaster v3.0.1 -- Changes Since v2.0.5
 
-            New GPU-Accelerated GPUI-Fast Desktop Studio & Adaptive Layout
-            --------------------------------------------------------------
-            - Replaced egui/eframe with GPUI-Fast + GPUI Kit (`0.13.0`), featuring
-              a sticky header bar, responsive Compact/Regular/Wide breakpoints,
-              virtualized Live Log (`uniform_list`), GPU canvas Timeline &
-              Alignment Curve charts, and crisp Lucide SVG icons across every view.
-            - Added Simple Mode with large touch/pointer tiles, auto-discovery of
-              sibling AD tracks, circular progress ring, plain-language stages,
-              and 1-click Play Result / Open Folder actions.
-            - Added Blind Mode optimized for zero-vision and low-vision users:
-              full AccessKit roles/labels/live regions, non-blocking TTS + screen
-              reader routing, synthesized rising audio progress/status chimes
-              (earcons), WCAG AAA high-contrast 7:1 theme, global Ctrl+Alt+B
-              toggle, and complete single-key workflow shortcuts (`O`, `A`, `S`,
-              double-`Esc`, `P`, `R`, `T`, `L`, `F`, `+`/`-`, `F1`).
-            - Added `--mode <studio|simple|blind>` CLI launch flag and first-launch
-              screen-reader detection banner.
-            ```
+            ADMaster v3.0.1 is a complete visual and accessibility overhaul from v2.0.5, built to be faster, cleaner at any window size, and genuinely usable for everyone.
+
+            ### Brand-New Interface & Three Modes
+            - **Faster, Cleaner Desktop App**: Rebuilt from the ground up with a smoother, more responsive interface that adapts cleanly whether your window is compact, medium, or ultrawide, with crisp vector icons throughout.
+            - **Studio Mode**: Organized top bar with grouped dropdown menus for output formats, sync method, speed detection, and deliverables, a **Start Over** button to quickly begin a fresh movie, interactive timeline and alignment charts, and an improved bottom stage indicator with icons.
+            - **Simple Mode**: A streamlined, large-button experience for quick syncing -- pick a movie, automatically detect matching Audio Description files, toggle Night Mode or **Save inside a ready-to-play MKV movie**, watch a clear progress ring with time remaining, and open or play your finished file in one click.
+            - **Blind Mode**: Built specifically for screen-reader and zero-vision users, featuring full screen-reader announcements, built-in spoken progress updates, rising audio chimes, a high-contrast large-text display, a first-launch screen-reader prompt, single-key shortcuts (`O` for movie, `A` for AD, `S` to start, `P` for progress, `R` for result, `T` for spot-check timestamps, `F` to open folder, `F1` for help), and a `Ctrl+Alt+B` shortcut to switch modes anytime.
+
+            ### Listen to Spot-Checks Right Inside ADMaster
+            - Every suggested spot-check timestamp on the results screen now has **Play AD** and **Movie** buttons so you can listen to an 8-second audio clip right around cuts or filled gaps without leaving the app.
+
+            ### Smarter MKV Merging & Automatic Track Tagging
+            - **Preserve Original Movie Audio**: Merging synced Audio Description into an MKV file now works even when **Convert Main Audio** is turned off -- your movie's original surround audio is copied untouched.
+            - **Keep Commentary Tracks**: Director and cast commentary tracks in your movie are now kept automatically when creating a merged MKV (configurable in Settings).
+            - **Automatic US / UK / New Track Labels**: AD tracks are automatically tagged inside the MKV from their filename or label -- for example `AD, Stereo (US)`, `AD, Stereo (UK)`, `AD, Stereo (US New)`, or `AD, Stereo (US 1)` / `(US 2)` when multiple tracks share a region. Live `MKV:` tag badges show the exact track name before you start, and you can customize the pattern in Settings.
+
+            ### Better Settings, Live Log & Polish
+            - **Reorganized Settings**: Settings are grouped into clearer categories, including dedicated sections for file naming, MKV track tagging, log appearance, and voice/chime controls.
+            - **Live Log Improvements**: Smooth scrolling on long logs plus Settings to choose your preferred log font and text size (defaulting to crisp monospace).
+            - **Sharper Icons & Redesigned About Screen**: High-resolution anti-aliased app icons across the app and a cleanly centered About screen with clickable links to every open-source project ADMaster relies on.
+            - **Batch Mode Temporarily Removed**: Batch folder queuing has been paused for this release while it is being redesigned properly for a future update.
+
+            ### Reliability & Bug Fixes
+            - Fixed a Windows startup error (`TaskDialogIndirect could not be located`) on some systems.
+            - Fixed custom AD output filenames sometimes being skipped incorrectly before syncing started.
+            - Fixed the bottom stage indicator switching to **Review** while tracks were still processing.
+            - Fixed Blind Mode keyboard shortcuts triggering while typing in Settings fields.
+            - Fixed Linux build dependencies so Windows, Linux, and macOS release packages all build cleanly.
           files: dist/*

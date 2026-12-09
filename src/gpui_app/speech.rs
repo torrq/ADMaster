@@ -1,5 +1,8 @@
 use admaster::config::AppConfig;
 use crossbeam_channel::{unbounded, Sender};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SpeechPriority {
@@ -28,10 +31,20 @@ enum AudioCmd {
         kind: EarconKind,
         volume: f32,
     },
+    PlayClipSamples {
+        playback_id: u64,
+        samples: Vec<f32>,
+        channels: u16,
+        sample_rate: u32,
+        active_id: Arc<AtomicU64>,
+    },
+    StopClip,
 }
 
 pub struct SpeechAndAudio {
     tx: Sender<AudioCmd>,
+    active_clip_id: Arc<AtomicU64>,
+    next_clip_id: AtomicU64,
 }
 
 impl Default for SpeechAndAudio {
@@ -57,10 +70,32 @@ impl SpeechAndAudio {
                     AudioCmd::Earcon { kind, volume } => {
                         backend.play_earcon(kind, volume);
                     }
+                    AudioCmd::PlayClipSamples {
+                        playback_id,
+                        samples,
+                        channels,
+                        sample_rate,
+                        active_id,
+                    } => {
+                        backend.play_clip_samples(
+                            playback_id,
+                            samples,
+                            channels,
+                            sample_rate,
+                            &active_id,
+                        );
+                    }
+                    AudioCmd::StopClip => {
+                        backend.stop_preview();
+                    }
                 }
             }
         });
-        Self { tx }
+        Self {
+            tx,
+            active_clip_id: Arc::new(AtomicU64::new(0)),
+            next_clip_id: AtomicU64::new(1),
+        }
     }
 
     pub fn speak(&self, cfg: &AppConfig, text: impl Into<String>, priority: SpeechPriority) {
@@ -106,6 +141,122 @@ impl SpeechAndAudio {
             volume: volume.clamp(0.05, 1.0),
         });
     }
+
+    /// Extracts an 8-second stereo preview clip via FFmpeg on a worker thread and plays it
+    /// non-blockingly through the shared audio backend. Calling again or calling
+    /// `stop_preview_clip` immediately silences the prior clip and cancels stale decodes.
+    pub fn play_preview_clip(
+        &self,
+        ffmpeg_bin: PathBuf,
+        audio_path: PathBuf,
+        stream_selector: Option<String>,
+        start_sec: f64,
+        duration_sec: f64,
+    ) -> u64 {
+        let mut id = self.next_clip_id.fetch_add(1, Ordering::Relaxed);
+        if id == 0 {
+            id = self.next_clip_id.fetch_add(1, Ordering::Relaxed).max(1);
+        }
+        self.active_clip_id.store(id, Ordering::Relaxed);
+        let _ = self.tx.send(AudioCmd::StopClip);
+
+        let tx = self.tx.clone();
+        let active_id = Arc::clone(&self.active_clip_id);
+        let start = start_sec.max(0.0);
+        let dur = duration_sec.clamp(1.0, 20.0);
+
+        std::thread::spawn(move || {
+            let Some(samples) =
+                decode_preview_pcm_f32(&ffmpeg_bin, &audio_path, stream_selector.as_deref(), start, dur)
+            else {
+                let _ = active_id.compare_exchange(id, 0, Ordering::Relaxed, Ordering::Relaxed);
+                return;
+            };
+            if samples.is_empty() || active_id.load(Ordering::Relaxed) != id {
+                let _ = active_id.compare_exchange(id, 0, Ordering::Relaxed, Ordering::Relaxed);
+                return;
+            }
+            let _ = tx.send(AudioCmd::PlayClipSamples {
+                playback_id: id,
+                samples,
+                channels: 2,
+                sample_rate: 48_000,
+                active_id,
+            });
+        });
+
+        id
+    }
+
+    pub fn stop_preview_clip(&self) {
+        self.active_clip_id.store(0, Ordering::Relaxed);
+        let _ = self.tx.send(AudioCmd::StopClip);
+    }
+
+    pub fn is_preview_playing(&self, playback_id: u64) -> bool {
+        playback_id != 0 && self.active_clip_id.load(Ordering::Relaxed) == playback_id
+    }
+}
+
+fn decode_preview_pcm_f32(
+    ffmpeg_bin: &PathBuf,
+    audio_path: &PathBuf,
+    stream_selector: Option<&str>,
+    start_sec: f64,
+    duration_sec: f64,
+) -> Option<Vec<f32>> {
+    use std::process::{Command, Stdio};
+
+    let mut cmd = Command::new(ffmpeg_bin);
+    cmd.args([
+        "-nostdin",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-ss",
+        &format!("{:.3}", start_sec),
+        "-t",
+        &format!("{:.3}", duration_sec),
+        "-i",
+    ]);
+    cmd.arg(audio_path);
+    if let Some(sel) = stream_selector {
+        let trimmed = sel.trim();
+        if !trimmed.is_empty() {
+            cmd.args(["-map", trimmed]);
+        }
+    }
+    cmd.args([
+        "-vn",
+        "-sn",
+        "-dn",
+        "-ac",
+        "2",
+        "-ar",
+        "48000",
+        "-f",
+        "f32le",
+        "pipe:1",
+    ]);
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000);
+    }
+
+    let out = cmd.output().ok()?;
+    if !out.status.success() || out.stdout.len() < 8 {
+        return None;
+    }
+    let mut samples = Vec::with_capacity(out.stdout.len() / 4);
+    for chunk in out.stdout.chunks_exact(4) {
+        let s = f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+        samples.push(if s.is_finite() { s.clamp(-1.0, 1.0) } else { 0.0 });
+    }
+    Some(samples)
 }
 
 pub fn detect_screen_reader() -> bool {
@@ -156,6 +307,12 @@ struct WorkerAudio {
     tts: Option<tts::Tts>,
     #[cfg(any(target_os = "windows", target_os = "macos"))]
     mixer_handle: Option<rodio::MixerDeviceSink>,
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
+    preview_player: Option<rodio::Player>,
+    #[cfg(all(unix, not(target_os = "macos")))]
+    preview_child: Option<std::process::Child>,
+    #[cfg(all(unix, not(target_os = "macos")))]
+    preview_wav: Option<PathBuf>,
 }
 
 impl WorkerAudio {
@@ -164,11 +321,78 @@ impl WorkerAudio {
         {
             let tts = tts::Tts::default().ok();
             let mixer_handle = rodio::DeviceSinkBuilder::open_default_sink().ok();
-            Self { tts, mixer_handle }
+            Self {
+                tts,
+                mixer_handle,
+                preview_player: None,
+            }
         }
-        #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+        #[cfg(all(unix, not(target_os = "macos")))]
         {
-            Self {}
+            Self {
+                preview_child: None,
+                preview_wav: None,
+            }
+        }
+    }
+
+    fn stop_preview(&mut self) {
+        #[cfg(any(target_os = "windows", target_os = "macos"))]
+        {
+            if let Some(player) = self.preview_player.take() {
+                player.stop();
+            }
+        }
+        #[cfg(all(unix, not(target_os = "macos")))]
+        {
+            if let Some(mut child) = self.preview_child.take() {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+            if let Some(p) = self.preview_wav.take() {
+                let _ = std::fs::remove_file(p);
+            }
+        }
+    }
+
+    fn play_clip_samples(
+        &mut self,
+        playback_id: u64,
+        samples: Vec<f32>,
+        channels: u16,
+        sample_rate: u32,
+        active_id: &Arc<AtomicU64>,
+    ) {
+        self.stop_preview();
+        if active_id.load(Ordering::Relaxed) != playback_id {
+            return;
+        }
+        #[cfg(any(target_os = "windows", target_os = "macos"))]
+        {
+            if let Some(ref stream) = self.mixer_handle {
+                if let (Some(ch), Some(sr)) = (
+                    std::num::NonZero::new(channels),
+                    std::num::NonZero::new(sample_rate),
+                ) {
+                    let player = rodio::Player::connect_new(stream.mixer());
+                    player.append(rodio::buffer::SamplesBuffer::new(ch, sr, samples));
+                    self.preview_player = Some(player);
+                    return;
+                }
+            }
+            let _ = active_id.compare_exchange(playback_id, 0, Ordering::Relaxed, Ordering::Relaxed);
+        }
+        #[cfg(all(unix, not(target_os = "macos")))]
+        {
+            if let Some((child, wav_path)) =
+                spawn_pcm_linux_wav(&samples, channels, sample_rate, playback_id)
+            {
+                self.preview_child = Some(child);
+                self.preview_wav = Some(wav_path);
+            } else {
+                let _ =
+                    active_id.compare_exchange(playback_id, 0, Ordering::Relaxed, Ordering::Relaxed);
+            }
         }
     }
 
@@ -348,4 +572,48 @@ fn play_pcm_linux_wav(samples: &[f32]) {
         }
     }
     let _ = std::fs::remove_file(&tmp);
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn spawn_pcm_linux_wav(
+    samples: &[f32],
+    channels: u16,
+    sample_rate: u32,
+    playback_id: u64,
+) -> Option<(std::process::Child, PathBuf)> {
+    use std::io::Write;
+    let tmp = std::env::temp_dir().join(format!(
+        "admaster_preview_{}_{}.wav",
+        std::process::id(),
+        playback_id
+    ));
+    let data_bytes = (samples.len() * 2) as u32;
+    let file_size = 36 + data_bytes;
+    let block_align = channels * 2;
+    let byte_rate = sample_rate * (block_align as u32);
+    let mut wav = Vec::with_capacity(44 + data_bytes as usize);
+    wav.extend_from_slice(b"RIFF");
+    wav.extend_from_slice(&file_size.to_le_bytes());
+    wav.extend_from_slice(b"WAVEfmt ");
+    wav.extend_from_slice(&16u32.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes());
+    wav.extend_from_slice(&channels.to_le_bytes());
+    wav.extend_from_slice(&sample_rate.to_le_bytes());
+    wav.extend_from_slice(&byte_rate.to_le_bytes());
+    wav.extend_from_slice(&block_align.to_le_bytes());
+    wav.extend_from_slice(&16u16.to_le_bytes());
+    wav.extend_from_slice(b"data");
+    wav.extend_from_slice(&data_bytes.to_le_bytes());
+    for &s in samples {
+        let i = (s.clamp(-1.0, 1.0) * i16::MAX as f32) as i16;
+        wav.extend_from_slice(&i.to_le_bytes());
+    }
+    let mut f = std::fs::File::create(&tmp).ok()?;
+    f.write_all(&wav).ok()?;
+    let child = std::process::Command::new("paplay")
+        .arg(&tmp)
+        .spawn()
+        .or_else(|_| std::process::Command::new("aplay").arg(&tmp).spawn())
+        .ok()?;
+    Some((child, tmp))
 }

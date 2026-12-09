@@ -1407,12 +1407,28 @@ impl AdmasterRoot {
                 .into_any_element()
         } else {
             let ads_snapshot = self.model.explicit_ads.clone();
+            let tag_inputs: Vec<(String, String)> = ads_snapshot
+                .iter()
+                .map(|(lbl, p)| {
+                    let stem = p
+                        .file_stem()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("")
+                        .to_string();
+                    (lbl.clone(), stem)
+                })
+                .collect();
+            let mkv_tag_previews = self.model.config.resolve_ad_mkv_track_names(&tag_inputs);
             let mut list = div()
                 .p(scaled_px(14.0, scale))
                 .flex()
                 .flex_col()
                 .gap(scaled_px(8.0, scale));
             for (idx, (lbl, path)) in ads_snapshot.iter().enumerate() {
+                let mkv_tag = mkv_tag_previews
+                    .get(idx)
+                    .cloned()
+                    .unwrap_or_else(|| "AD, Stereo".to_string());
                 let save_preview = self.model.config.format_ad_filename(
                     movie_stem_preview,
                     mkv_stem_preview,
@@ -1474,11 +1490,24 @@ impl AdmasterRoot {
                                         .flex_1()
                                         .child(
                                             div()
-                                                .text_size(scaled_px(12.5, scale))
-                                                .font_weight(gpui_kit::FontWeight::BOLD)
-                                                .text_color(pal.text_primary)
-                                                .truncate()
-                                                .child(src_name),
+                                                .flex()
+                                                .flex_wrap()
+                                                .items_center()
+                                                .gap(scaled_px(6.0, scale))
+                                                .child(
+                                                    div()
+                                                        .text_size(scaled_px(12.5, scale))
+                                                        .font_weight(gpui_kit::FontWeight::BOLD)
+                                                        .text_color(pal.text_primary)
+                                                        .truncate()
+                                                        .child(src_name),
+                                                )
+                                                .child(badge_pill(
+                                                    format!("MKV: {}", mkv_tag),
+                                                    pal.accent.opacity(0.14),
+                                                    pal.accent,
+                                                    scale,
+                                                )),
                                         )
                                         .child(
                                             div()
@@ -2281,9 +2310,28 @@ impl AdmasterRoot {
                     .into_any_element(),
             ));
 
-            // Spot-check chronological list with clickable timestamp badge + technical sub-line
+            // Spot-check chronological list with clickable timestamp badge, 8s in-app audio
+            // preview (synced AD and Movie reference A/B), and technical sub-line
             let spots = build_spot_check_items(&ad, rep.target_duration);
             if !spots.is_empty() {
+                let ad_preview_path = ad
+                    .deliverables
+                    .first()
+                    .filter(|p| p.exists())
+                    .cloned();
+                let movie_preview_path = if rep.ref_path.exists() {
+                    Some(rep.ref_path.clone())
+                } else {
+                    None
+                };
+                let movie_stream_sel = {
+                    let s = self.model.config.ref_stream.trim();
+                    if s.is_empty() {
+                        None
+                    } else {
+                        Some(s.to_string())
+                    }
+                };
                 let all_text = spots
                     .iter()
                     .map(|s| format!("{} [{}] {} ({})", s.timestamp, s.badge, s.summary, s.tooltip))
@@ -2300,6 +2348,92 @@ impl AdmasterRoot {
                     let ts_copy2 = sp.timestamp.clone();
                     let tag_key = format!("spot-{}", si);
                     let is_copied = self.is_copied(&tag_key);
+                    let ad_play_tag = format!("spot-ad-{}-{}", self.model.selected_ad_idx, si);
+                    let mv_play_tag = format!("spot-mv-{}-{}", self.model.selected_ad_idx, si);
+                    let ad_playing = self.is_spot_preview_playing(&ad_play_tag);
+                    let mv_playing = self.is_spot_preview_playing(&mv_play_tag);
+                    let sp_time = sp.time_sec;
+
+                    let mut controls = div()
+                        .flex()
+                        .items_center()
+                        .gap(scaled_px(4.0, scale));
+                    if let Some(ad_p) = ad_preview_path.clone() {
+                        let tag = ad_play_tag.clone();
+                        controls = controls.child(action_btn(
+                            ("play-spot-ad", si),
+                            if ad_playing { "Stop" } else { "Play AD" },
+                            Some(if ad_playing {
+                                IconName::Square
+                            } else {
+                                IconName::Play
+                            }),
+                            if ad_playing {
+                                BtnKind::Danger
+                            } else {
+                                BtnKind::Secondary
+                            },
+                            false,
+                            pal,
+                            scale,
+                            cx.listener(move |this, _, _, cx| {
+                                this.toggle_spot_preview(
+                                    tag.clone(),
+                                    ad_p.clone(),
+                                    None,
+                                    sp_time,
+                                    cx,
+                                );
+                            }),
+                        ));
+                    }
+                    if let Some(mv_p) = movie_preview_path.clone() {
+                        let tag = mv_play_tag.clone();
+                        let sel = movie_stream_sel.clone();
+                        controls = controls.child(action_btn(
+                            ("play-spot-mv", si),
+                            if mv_playing { "Stop" } else { "Movie" },
+                            Some(if mv_playing {
+                                IconName::Square
+                            } else {
+                                IconName::Film
+                            }),
+                            if mv_playing {
+                                BtnKind::Danger
+                            } else {
+                                BtnKind::Ghost
+                            },
+                            false,
+                            pal,
+                            scale,
+                            cx.listener(move |this, _, _, cx| {
+                                this.toggle_spot_preview(
+                                    tag.clone(),
+                                    mv_p.clone(),
+                                    sel.clone(),
+                                    sp_time,
+                                    cx,
+                                );
+                            }),
+                        ));
+                    }
+                    controls = controls.child(action_btn(
+                        ("copy-spot", si),
+                        if is_copied { "Copied!" } else { "Copy" },
+                        Some(IconName::Copy),
+                        BtnKind::Ghost,
+                        false,
+                        pal,
+                        scale,
+                        cx.listener(move |this, _, _, cx| {
+                            this.copy_to_clipboard(
+                                &format!("spot-{}", si),
+                                ts_copy.clone(),
+                                cx,
+                            );
+                        }),
+                    ));
+
                     rows = rows.child(
                         div()
                             .flex()
@@ -2356,22 +2490,7 @@ impl AdmasterRoot {
                                             ),
                                     ),
                             )
-                            .child(action_btn(
-                                ("copy-spot", si),
-                                if is_copied { "Copied!" } else { "Copy" },
-                                Some(IconName::Copy),
-                                BtnKind::Ghost,
-                                false,
-                                pal,
-                                scale,
-                                cx.listener(move |this, _, _, cx| {
-                                    this.copy_to_clipboard(
-                                        &format!("spot-{}", si),
-                                        ts_copy.clone(),
-                                        cx,
-                                    );
-                                }),
-                            )),
+                            .child(controls),
                     );
                 }
 
@@ -2380,7 +2499,7 @@ impl AdmasterRoot {
                     pal,
                     scale,
                     format!("Times to Spot-Check ({})", spots.len()),
-                    "Click any timestamp to copy to your clipboard for quick review.",
+                    "Play an 8-second AD or Movie clip right around any cut/gap, or click a timestamp to copy it.",
                     div()
                         .flex()
                         .flex_col()

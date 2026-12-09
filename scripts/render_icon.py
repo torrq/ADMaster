@@ -261,6 +261,12 @@ def main() -> None:
     ICNS_PATH.write_bytes(icns_bytes)
     print(f"Wrote {ICNS_PATH.relative_to(ROOT)} ({len(icns_bytes):,} bytes)")
 
+    for sz in (32, 64, 128, 256):
+        out_png = ROOT / "assets" / f"icon_{sz}.png"
+        resized = master.resize((sz, sz), Image.Resampling.LANCZOS)
+        resized.save(out_png, format="PNG", optimize=True)
+        print(f"Wrote {out_png.relative_to(ROOT)} ({out_png.stat().st_size:,} bytes)")
+
 
 if __name__ == "__main__":
     main()

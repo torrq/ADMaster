@@ -2,8 +2,22 @@ use std::env;
 use std::fs;
 use std::path::PathBuf;
 
-const WINDOWS_MANIFEST_XML: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+fn windows_manifest_xml(target_arch: &str) -> String {
+    let proc_arch = match target_arch {
+        "x86_64" => "amd64",
+        "aarch64" => "arm64",
+        "x86" => "x86",
+        _ => "amd64",
+    };
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+    <assemblyIdentity
+        version="3.0.1.0"
+        processorArchitecture="{proc_arch}"
+        name="ADMaster"
+        type="win32"
+    />
     <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
         <security>
             <requestedPrivileges>
@@ -13,7 +27,7 @@ const WINDOWS_MANIFEST_XML: &str = r#"<?xml version="1.0" encoding="UTF-8" stand
     </trustInfo>
     <compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1">
         <application>
-            <supportedOS Id="{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}" />
+            <supportedOS Id="{{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}}" />
         </application>
     </compatibility>
     <application xmlns="urn:schemas-microsoft-com:asm.v3">
@@ -31,11 +45,14 @@ const WINDOWS_MANIFEST_XML: &str = r#"<?xml version="1.0" encoding="UTF-8" stand
                 version="6.0.0.0"
                 processorArchitecture="*"
                 publicKeyToken="6595b64144ccf1df"
+                language="*"
             />
         </dependentAssembly>
     </dependency>
 </assembly>
-"#;
+"#
+    )
+}
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
@@ -52,7 +69,9 @@ fn main() {
     let ico_bytes = fs::read(&ico_path)
         .unwrap_or_else(|e| panic!("failed to read {}: {}", ico_path.display(), e));
 
-    let res_bytes = build_win32_res(&ico_bytes);
+    let target_arch = env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_else(|_| "x86_64".to_string());
+    let manifest_xml = windows_manifest_xml(&target_arch);
+    let res_bytes = build_win32_res(&ico_bytes, &manifest_xml);
     let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR"));
     let res_path = out_dir.join("admaster_icon.res");
     fs::write(&res_path, res_bytes)
@@ -69,7 +88,7 @@ fn main() {
 
 /// Converts a standard `.ico` file and the Windows application manifest (ComCtl32 v6,
 /// PerMonitorV2 DPI, SegmentHeap) into a 32-bit Windows PE `.res` resource stream.
-fn build_win32_res(ico: &[u8]) -> Vec<u8> {
+fn build_win32_res(ico: &[u8], manifest_xml: &str) -> Vec<u8> {
     assert!(ico.len() >= 6, "icon.ico too small");
     let reserved = u16::from_le_bytes([ico[0], ico[1]]);
     let ico_type = u16::from_le_bytes([ico[2], ico[3]]);
@@ -119,7 +138,7 @@ fn build_win32_res(ico: &[u8]) -> Vec<u8> {
         1,
         0x1030,
         0x0409,
-        WINDOWS_MANIFEST_XML.as_bytes(),
+        manifest_xml.as_bytes(),
     );
 
     res

@@ -1,4 +1,4 @@
-use super::assets::app_logo_svg;
+use super::assets::{app_logo_svg, lucide_icon};
 use super::speech::{EarconKind, SpeechPriority};
 use super::theme::{scaled_px, AdPalette, Breakpoint};
 use super::ui_widgets::{action_btn, badge_pill, section_card, toggle_pill, BtnKind};
@@ -16,8 +16,8 @@ use gpui_kit::component::input::Input;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    div, px, AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _,
-    StatefulInteractiveElement as _, Styled,
+    div, px, rgb, AnyElement, Context, ElementId, Hsla, InteractiveElement as _, IntoElement,
+    ParentElement as _, StatefulInteractiveElement as _, Styled,
 };
 use std::path::Path;
 
@@ -2326,163 +2326,735 @@ impl AdmasterRoot {
     pub fn render_about_view(
         &mut self,
         pal: &AdPalette,
+        win_h: f32,
         scale: f32,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let tab = self.model.about_tab;
+        let repo_url = env!("CARGO_PKG_REPOSITORY");
+        let version = env!("CARGO_PKG_VERSION");
+        let license = env!("CARGO_PKG_LICENSE");
         let cfg_path = AppConfig::config_file_path();
+        let url_copied = self.is_copied("about-repo-url");
 
-        let body = if tab == AboutTab::Overview {
-            section_card(
-                pal,
-                scale,
-                format!("ADMaster v{}", env!("CARGO_PKG_VERSION")),
-                "Pure-Rust Audio Description Sync, Viterbi+PCHIP Time-Warp & Mastering Studio",
+        let brand_magenta: Hsla = if pal.dark {
+            rgb(0xE846F5).into()
+        } else {
+            rgb(0xC026D3).into()
+        };
+        let brand_purple: Hsla = if pal.dark {
+            rgb(0x7C3AED).into()
+        } else {
+            rgb(0x6D28D9).into()
+        };
+        let link_color = if pal.dark {
+            pal.accent_hover
+        } else {
+            pal.accent
+        };
+
+        let max_card_w = match tab {
+            AboutTab::Overview => scaled_px(660.0, scale),
+            AboutTab::Credits => scaled_px(760.0, scale),
+        };
+
+        let body: AnyElement = if tab == AboutTab::Overview {
+            let platform = format!(
+                "v{}  --  {} ({})",
+                version,
+                std::env::consts::OS,
+                std::env::consts::ARCH
+            );
+
+            let powered_links: &[(&str, &str)] = &[
+                ("ADSync (Anilo)", "https://github.com/JohnnyTheCoder1/ADSync"),
+                ("FFmpeg", "https://github.com/FFmpeg/FFmpeg"),
+                ("MKVToolNix", "https://github.com/mbunkus/mkvtoolnix"),
+                ("GPUI Fast", "https://github.com/longbridge/gpui-fast"),
+                ("GPUI Kit", "https://github.com/longbridge/gpui-kit"),
+                ("Lucide", "https://github.com/lucide-icons/lucide"),
+                ("RustFFT", "https://github.com/ejmahler/RustFFT"),
+                ("Rayon", "https://github.com/rayon-rs/rayon"),
+                ("AccessKit", "https://github.com/AccessKit/accesskit"),
+                ("Rodio", "https://github.com/RustAudio/rodio"),
+            ];
+            let mut powered_row = div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_x(scaled_px(6.0, scale))
+                .gap_y(scaled_px(3.0, scale));
+            for (idx, &(lbl, url)) in powered_links.iter().enumerate() {
+                if idx > 0 {
+                    powered_row = powered_row.child(
+                        div()
+                            .text_size(scaled_px(11.0, scale))
+                            .text_color(pal.text_muted)
+                            .child("*"),
+                    );
+                }
+                powered_row = powered_row.child(about_link(
+                    ("about-pw", idx),
+                    lbl,
+                    url,
+                    link_color,
+                    12.5,
+                    false,
+                    false,
+                    scale,
+                ));
+            }
+
+            let mut spec_well = div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap(scaled_px(8.0, scale))
+                .p(scaled_px(14.0, scale))
+                .rounded(px(8.0))
+                .bg(pal.surface_alt)
+                .border_1()
+                .border_color(pal.border)
+                .child(about_kv_row(
+                    "GitHub",
+                    pal,
+                    scale,
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(scaled_px(8.0, scale))
+                        .child(about_link(
+                            "about-repo-link",
+                            repo_url,
+                            repo_url,
+                            link_color,
+                            12.5,
+                            false,
+                            true,
+                            scale,
+                        ))
+                        .child(action_btn(
+                            "about-copy-url",
+                            if url_copied { "Copied" } else { "Copy" },
+                            Some(if url_copied {
+                                IconName::Check
+                            } else {
+                                IconName::Copy
+                            }),
+                            BtnKind::Secondary,
+                            false,
+                            pal,
+                            scale,
+                            cx.listener(move |this, _, _, cx| {
+                                this.copy_to_clipboard(
+                                    "about-repo-url",
+                                    repo_url.to_string(),
+                                    cx,
+                                );
+                            }),
+                        ))
+                        .into_any_element(),
+                ))
+                .child(about_kv_row(
+                    "Version",
+                    pal,
+                    scale,
+                    div()
+                        .text_size(scaled_px(12.5, scale))
+                        .text_color(pal.text_primary)
+                        .child(platform)
+                        .into_any_element(),
+                ))
+                .child(about_kv_row(
+                    "License",
+                    pal,
+                    scale,
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(scaled_px(8.0, scale))
+                        .child(
+                            div()
+                                .text_size(scaled_px(12.5, scale))
+                                .text_color(pal.text_primary)
+                                .child(format!("{} License (Copyright (c) 2026 torrq)", license)),
+                        )
+                        .child(action_btn(
+                            "about-view-notices",
+                            "View Notices",
+                            None,
+                            BtnKind::Secondary,
+                            false,
+                            pal,
+                            scale,
+                            cx.listener(|this, _, _, cx| {
+                                this.model.about_tab = AboutTab::Credits;
+                                cx.notify();
+                            }),
+                        ))
+                        .into_any_element(),
+                ))
+                .child(about_kv_row(
+                    "Alignment",
+                    pal,
+                    scale,
+                    div()
+                        .text_size(scaled_px(12.5, scale))
+                        .text_color(pal.text_primary)
+                        .child("100-anchor FFT correlation + Viterbi & PCHIP spline warp")
+                        .into_any_element(),
+                ))
+                .child(about_kv_row(
+                    "Mastering",
+                    pal,
+                    scale,
+                    div()
+                        .text_size(scaled_px(12.5, scale))
+                        .text_color(pal.text_primary)
+                        .child("ITU-R BS.775 True 2.0 Stereo & EBU R128 Night Mode (-16 LUFS)")
+                        .into_any_element(),
+                ))
+                .child(about_kv_row(
+                    "Accessibility",
+                    pal,
+                    scale,
+                    div()
+                        .text_size(scaled_px(12.5, scale))
+                        .text_color(pal.text_primary)
+                        .child("Studio, Simple & Blind modes (AccessKit, TTS & audio chimes)")
+                        .into_any_element(),
+                ))
+                .child(about_kv_row(
+                    "Powered By",
+                    pal,
+                    scale,
+                    powered_row.into_any_element(),
+                ));
+
+            if let Some(cp) = cfg_path {
+                let cp_str = cp.display().to_string();
+                spec_well = spec_well.child(about_kv_row(
+                    "Config File",
+                    pal,
+                    scale,
+                    div()
+                        .w_full()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(scaled_px(8.0, scale))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .overflow_hidden()
+                                .text_ellipsis()
+                                .whitespace_nowrap()
+                                .text_size(scaled_px(12.0, scale))
+                                .text_color(pal.text_muted)
+                                .child(cp_str),
+                        )
+                        .child(action_btn(
+                            "about-reveal-cfg",
+                            "Reveal",
+                            Some(IconName::FolderSearch),
+                            BtnKind::Secondary,
+                            false,
+                            pal,
+                            scale,
+                            cx.listener(move |this, _, _, _| {
+                                if !cp.exists() {
+                                    let _ = this.model.config.save();
+                                }
+                                reveal_in_file_manager(&cp);
+                            }),
+                        ))
+                        .into_any_element(),
+                ));
+            }
+
+            div()
+                .flex()
+                .flex_col()
+                .gap(scaled_px(12.0, scale))
+                .child(
+                    div()
+                        .text_size(scaled_px(13.0, scale))
+                        .text_color(pal.text_primary)
+                        .child("Automatically aligns Audio Description tracks to reference video masters, correcting 25fps PAL speedups, alternate theatrical/extended cuts, and missing scenes before rendering broadcast-ready stereo deliverables."),
+                )
+                .child(spec_well)
+                .into_any_element()
+        } else {
+            struct CreditItem {
+                name: &'static str,
+                author_lic: &'static str,
+                desc: &'static str,
+                links: &'static [(&'static str, &'static str)],
+            }
+            let credits: &[CreditItem] = &[
+                CreditItem {
+                    name: "ADSync",
+                    author_lic: "Anilo (JohnnyTheCoder1) -- MIT License (Copyright (c) 2026 Anilo)",
+                    desc: "Non-linear Audio Description alignment architecture (3-band speech suppression, STFT landmark constellation PAL prober, second-order Viterbi candidate lattice DP, monotone Fritsch-Carlson PCHIP spline fitting, and silence-nudged cut refinement).",
+                    links: &[("github.com/JohnnyTheCoder1/ADSync", "https://github.com/JohnnyTheCoder1/ADSync")],
+                },
+                CreditItem {
+                    name: "FFmpeg & FFprobe",
+                    author_lic: "The FFmpeg Developers -- LGPLv2.1+ / GPLv2+",
+                    desc: "External media engine used for stream probing, audio decoding, dynamic asetrate PAL clock slowdown, ITU-R BS.775 stereo downmixing, EBU R128 loudnorm normalization, and AAC/AC3/FLAC/Opus/MP3 encoding.",
+                    links: &[
+                        ("ffmpeg.org", "https://ffmpeg.org"),
+                        ("github.com/FFmpeg/FFmpeg", "https://github.com/FFmpeg/FFmpeg"),
+                    ],
+                },
+                CreditItem {
+                    name: "MKVToolNix",
+                    author_lic: "Moritz Bunkus -- GPLv2",
+                    desc: "External Matroska toolkit (mkvmerge, mkvpropedit, mkvextract) used for container multiplexing, visual-impaired & commentary track flagging, and chapter management.",
+                    links: &[
+                        ("mkvtoolnix.download", "https://mkvtoolnix.download"),
+                        ("github.com/mbunkus/mkvtoolnix", "https://github.com/mbunkus/mkvtoolnix"),
+                    ],
+                },
+                CreditItem {
+                    name: "GPUI Fast & GPUI Kit",
+                    author_lic: "Longbridge & Zed Industries -- Apache-2.0",
+                    desc: "GPU-accelerated pure-Rust desktop UI framework and component suite powering Studio, Simple, and Blind modes.",
+                    links: &[
+                        ("github.com/longbridge/gpui-kit", "https://github.com/longbridge/gpui-kit"),
+                        ("github.com/longbridge/gpui-fast", "https://github.com/longbridge/gpui-fast"),
+                        ("gpui-kit.com", "https://gpui-kit.com"),
+                    ],
+                },
+                CreditItem {
+                    name: "Lucide Icons",
+                    author_lic: "Lucide Contributors -- ISC License",
+                    desc: "Clean open-source vector icon library embedded for crisp UI controls across all breakpoints.",
+                    links: &[
+                        ("lucide.dev", "https://lucide.dev"),
+                        ("github.com/lucide-icons/lucide", "https://github.com/lucide-icons/lucide"),
+                    ],
+                },
+                CreditItem {
+                    name: "RustFFT",
+                    author_lic: "Elliott Mahler (ejmahler) -- MIT / Apache-2.0",
+                    desc: "SIMD-accelerated pure-Rust Fast Fourier Transform library for 100-anchor cross-correlation and STFT spectral analysis.",
+                    links: &[("github.com/ejmahler/RustFFT", "https://github.com/ejmahler/RustFFT")],
+                },
+                CreditItem {
+                    name: "Rayon",
+                    author_lic: "Niko Matsakis & Josh Stone -- MIT / Apache-2.0",
+                    desc: "Data-parallel work-stealing thread pool accelerating multi-core anchor and lattice scoring.",
+                    links: &[("github.com/rayon-rs/rayon", "https://github.com/rayon-rs/rayon")],
+                },
+                CreditItem {
+                    name: "AccessKit, tts-rs & Rodio",
+                    author_lic: "Open-Source Accessibility & Audio Contributors -- MIT / Apache-2.0",
+                    desc: "Native screen-reader accessibility metadata (NVDA, JAWS, Narrator, VoiceOver, Orca), cross-platform speech synthesis, and low-latency audio playback for Blind mode chimes and Spot-Check previews.",
+                    links: &[
+                        ("AccessKit", "https://github.com/AccessKit/accesskit"),
+                        ("tts-rs", "https://github.com/ndarilek/tts-rs"),
+                        ("Rodio", "https://github.com/RustAudio/rodio"),
+                    ],
+                },
+                CreditItem {
+                    name: "rfd, Crossbeam, Serde, toml-rs, Chrono & directories-rs",
+                    author_lic: "Rust Open-Source Contributors -- MIT / Apache-2.0",
+                    desc: "Native OS file dialogs, lock-free worker channels, TOML/JSON serialization, timestamp formatting, and cross-platform config paths.",
+                    links: &[
+                        ("rfd", "https://github.com/PolyMeilex/rfd"),
+                        ("crossbeam", "https://github.com/crossbeam-rs/crossbeam"),
+                        ("serde", "https://github.com/serde-rs/serde"),
+                        ("toml-rs", "https://github.com/toml-rs/toml"),
+                        ("chrono", "https://github.com/chronotope/chrono"),
+                        ("directories-rs", "https://github.com/dirs-dev/directories-rs"),
+                    ],
+                },
+            ];
+
+            let mut cards = div()
+                .flex()
+                .flex_col()
+                .gap(scaled_px(8.0, scale));
+            for (ci, item) in credits.iter().enumerate() {
+                let primary_url = item.links[0].1;
+                let mut links_row = div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_x(scaled_px(8.0, scale))
+                    .gap_y(scaled_px(3.0, scale))
+                    .pt(scaled_px(2.0, scale));
+                for (li, &(lbl, url)) in item.links.iter().enumerate() {
+                    if li > 0 {
+                        links_row = links_row.child(
+                            div()
+                                .text_size(scaled_px(10.5, scale))
+                                .text_color(pal.text_muted)
+                                .child("*"),
+                        );
+                    }
+                    links_row = links_row.child(about_link(
+                        ("about-cr-sub", ci * 16 + li),
+                        lbl,
+                        url,
+                        link_color,
+                        11.5,
+                        false,
+                        true,
+                        scale,
+                    ));
+                }
+
+                cards = cards.child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .flex_col()
+                        .gap(scaled_px(3.0, scale))
+                        .p(scaled_px(11.0, scale))
+                        .rounded(px(8.0))
+                        .bg(pal.surface_alt)
+                        .border_1()
+                        .border_color(pal.border)
+                        .child(
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .items_center()
+                                .gap_x(scaled_px(8.0, scale))
+                                .gap_y(scaled_px(2.0, scale))
+                                .child(about_link(
+                                    ("about-cr-title", ci),
+                                    item.name,
+                                    primary_url,
+                                    link_color,
+                                    13.0,
+                                    true,
+                                    false,
+                                    scale,
+                                ))
+                                .child(
+                                    div()
+                                        .text_size(scaled_px(11.5, scale))
+                                        .text_color(pal.text_muted)
+                                        .child(format!("-- {}", item.author_lic)),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .text_size(scaled_px(12.0, scale))
+                                .text_color(pal.text_primary)
+                                .child(item.desc),
+                        )
+                        .child(links_row),
+                );
+            }
+
+            let show_lic = self.about_show_license;
+            let license_box = div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap(scaled_px(8.0, scale))
+                .child(
+                    div()
+                        .id("about-toggle-license")
+                        .cursor_pointer()
+                        .flex()
+                        .items_center()
+                        .gap(scaled_px(6.0, scale))
+                        .px(scaled_px(10.0, scale))
+                        .py(scaled_px(7.0, scale))
+                        .rounded(px(8.0))
+                        .bg(pal.surface_alt)
+                        .border_1()
+                        .border_color(pal.border)
+                        .hover(|s| s.border_color(pal.accent))
+                        .child(lucide_icon(
+                            if show_lic {
+                                IconName::ChevronDown
+                            } else {
+                                IconName::ChevronRight
+                            },
+                            14.0 * scale,
+                            pal.text_secondary,
+                        ))
+                        .child(
+                            div()
+                                .text_size(scaled_px(12.5, scale))
+                                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                .text_color(pal.text_primary)
+                                .child("Full MIT License & Third-Party Copyright Notices"),
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.about_show_license = !this.about_show_license;
+                            cx.notify();
+                        })),
+                )
+                .when(show_lic, |d| {
+                    d.child(
+                        div()
+                            .w_full()
+                            .p(scaled_px(12.0, scale))
+                            .rounded(px(8.0))
+                            .bg(pal.well)
+                            .border_1()
+                            .border_color(pal.border)
+                            .font_family(self.model.config.log_font_family.clone())
+                            .text_size(scaled_px(11.0, scale))
+                            .text_color(pal.text_primary)
+                            .child(include_str!("../../LICENSE")),
+                    )
+                });
+
+            div()
+                .flex()
+                .flex_col()
+                .gap(scaled_px(10.0, scale))
+                .child(
+                    div()
+                        .text_size(scaled_px(12.5, scale))
+                        .text_color(pal.text_muted)
+                        .child("ADMaster is built on open-source audio, video, and Rust projects. Click any project link below to visit its project page:"),
+                )
+                .child(cards)
+                .child(license_box)
+                .into_any_element()
+        };
+
+        let card = div()
+            .w_full()
+            .max_w(max_card_w)
+            .flex()
+            .flex_col()
+            .gap(scaled_px(14.0, scale))
+            .p(scaled_px(24.0, scale))
+            .rounded(px(12.0))
+            .bg(pal.surface)
+            .border_1()
+            .border_color(pal.border)
+            // Hero Header: Crisp Lanczos App Icon + Title + Version Pill + Subtitle
+            .child(
                 div()
                     .flex()
-                    .flex_col()
-                    .gap(scaled_px(10.0, scale))
+                    .items_center()
+                    .gap(scaled_px(14.0, scale))
+                    .child(app_logo_svg(52.0 * scale))
                     .child(
                         div()
-                            .text_size(scaled_px(12.5, scale))
-                            .text_color(pal.text_secondary)
-                            .child("Automatically aligns Audio Description tracks to reference video masters, correcting 25fps PAL speedups, alternate theatrical/extended cuts, and missing scenes before rendering broadcast-ready stereo deliverables."),
-                    )
+                            .flex()
+                            .flex_col()
+                            .gap(scaled_px(3.0, scale))
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_wrap()
+                                    .items_center()
+                                    .gap(scaled_px(10.0, scale))
+                                    .child(
+                                        div()
+                                            .text_size(scaled_px(24.0, scale))
+                                            .font_weight(gpui_kit::FontWeight::BOLD)
+                                            .text_color(pal.text_primary)
+                                            .child("ADMaster"),
+                                    )
+                                    .child(
+                                        div()
+                                            .px(scaled_px(9.0, scale))
+                                            .py(scaled_px(2.0, scale))
+                                            .rounded(px(10.0))
+                                            .bg(brand_magenta.opacity(if pal.dark {
+                                                0.16
+                                            } else {
+                                                0.10
+                                            }))
+                                            .border_1()
+                                            .border_color(brand_purple)
+                                            .text_size(scaled_px(12.0, scale))
+                                            .font_weight(gpui_kit::FontWeight::BOLD)
+                                            .text_color(brand_magenta)
+                                            .child(format!("v{}", version)),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .text_size(scaled_px(13.0, scale))
+                                    .text_color(pal.text_muted)
+                                    .child("Audio Description Synchronization & Mastering Studio"),
+                            ),
+                    ),
+            )
+            // Tab Switcher
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap(scaled_px(8.0, scale))
+                    .child(toggle_pill(
+                        "ab-ov",
+                        "Overview",
+                        tab == AboutTab::Overview,
+                        pal,
+                        scale,
+                        cx.listener(|this, _, _, cx| {
+                            this.model.about_tab = AboutTab::Overview;
+                            cx.notify();
+                        }),
+                    ))
+                    .child(toggle_pill(
+                        "ab-cr",
+                        "Credits & MIT Licenses",
+                        tab == AboutTab::Credits,
+                        pal,
+                        scale,
+                        cx.listener(|this, _, _, cx| {
+                            this.model.about_tab = AboutTab::Credits;
+                            cx.notify();
+                        }),
+                    )),
+            )
+            // Divider
+            .child(div().w_full().h(px(1.0)).bg(pal.border))
+            // Active Tab Body
+            .child(body)
+            // Footer Action Row (matching v2.0.4: Open GitHub + Settings... | Back to Workspace)
+            .child(
+                div()
+                    .pt(scaled_px(4.0, scale))
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_between()
+                    .gap(scaled_px(8.0, scale))
                     .child(
                         div()
                             .flex()
                             .flex_wrap()
                             .items_center()
-                            .justify_between()
                             .gap(scaled_px(8.0, scale))
-                            .p(scaled_px(10.0, scale))
-                            .rounded(px(8.0))
-                            .bg(pal.surface_alt)
-                            .child(
-                                div()
-                                    .text_size(scaled_px(11.5, scale))
-                                    .text_color(pal.text_muted)
-                                    .child(format!(
-                                        "Config file: {}",
-                                        cfg_path
-                                            .as_ref()
-                                            .map(|p| p.display().to_string())
-                                            .unwrap_or_else(|| "(unavailable)".to_string())
-                                    )),
-                            )
-                            .when_some(cfg_path, |d, cp| {
-                                d.child(action_btn(
-                                    "about-reveal-cfg",
-                                    "Reveal config.toml",
-                                    Some(IconName::FolderSearch),
-                                    BtnKind::Secondary,
-                                    false,
-                                    pal,
-                                    scale,
-                                    move |_, _, _| reveal_in_file_manager(&cp),
-                                ))
-                            }),
-                    )
-                    .into_any_element(),
-            )
-            .into_any_element()
-        } else {
-            section_card(
-                pal,
-                scale,
-                "Credits & Open-Source Foundations",
-                "Copyright (c) 2026 torrq (MIT License)",
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(scaled_px(6.0, scale))
-                    .text_size(scaled_px(12.0, scale))
-                    .text_color(pal.text_secondary)
-                    .child("* Native Rust ADSync engine: Anilo (MIT)")
-                    .child("* GPU UI Foundation: Zed GPUI / GPUI Fast & Longbridge GPUI Kit (Apache-2.0)")
-                    .child("* Iconography: Lucide Icons (ISC)")
-                    .child("* FFT & Math: rustfft, rayon, AccessKit (MIT / Apache-2.0)")
-                    .child("* External Tools: FFmpeg / FFprobe & MKVToolNix")
-                    .into_any_element(),
-            )
-            .into_any_element()
-        };
-
-        div()
-            .id("about-scroll")
-            .size_full()
-            .overflow_y_scroll()
-            .p(scaled_px(20.0, scale))
-            .child(
-                div()
-                    .w_full()
-                    .max_w(scaled_px(820.0, scale))
-                    .flex()
-                    .flex_col()
-                    .gap(scaled_px(14.0, scale))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(scaled_px(10.0, scale))
-                                    .child(app_logo_svg(36.0 * scale))
-                                    .child(
-                                        div()
-                                            .text_size(scaled_px(18.0, scale))
-                                            .font_weight(gpui_kit::FontWeight::BOLD)
-                                            .text_color(pal.text_primary)
-                                            .child("About ADMaster"),
-                                    ),
-                            )
                             .child(action_btn(
-                                "about-back",
-                                "Back to Workspace",
-                                Some(IconName::ArrowLeft),
+                                "about-open-gh",
+                                "Open GitHub",
+                                Some(IconName::ExternalLink),
+                                BtnKind::Secondary,
+                                false,
+                                pal,
+                                scale,
+                                move |_, _, app| {
+                                    app.open_url(repo_url);
+                                },
+                            ))
+                            .child(action_btn(
+                                "about-open-settings",
+                                "Settings...",
+                                Some(IconName::Settings),
                                 BtnKind::Secondary,
                                 false,
                                 pal,
                                 scale,
                                 cx.listener(|this, _, _, cx| {
-                                    this.model.active_view = ActiveView::Workspace;
+                                    this.model.active_view = ActiveView::Settings;
                                     cx.notify();
                                 }),
                             )),
                     )
-                    .child(
-                        div()
-                            .flex()
-                            .gap(scaled_px(8.0, scale))
-                            .child(toggle_pill(
-                                "ab-ov",
-                                "Overview",
-                                tab == AboutTab::Overview,
-                                pal,
-                                scale,
-                                cx.listener(|this, _, _, cx| {
-                                    this.model.about_tab = AboutTab::Overview;
-                                    cx.notify();
-                                }),
-                            ))
-                            .child(toggle_pill(
-                                "ab-cr",
-                                "Credits & Licenses",
-                                tab == AboutTab::Credits,
-                                pal,
-                                scale,
-                                cx.listener(|this, _, _, cx| {
-                                    this.model.about_tab = AboutTab::Credits;
-                                    cx.notify();
-                                }),
-                            )),
-                    )
-                    .child(body),
+                    .child(action_btn(
+                        "about-back",
+                        "Back to Workspace",
+                        Some(IconName::ArrowLeft),
+                        BtnKind::Primary,
+                        false,
+                        pal,
+                        scale,
+                        cx.listener(|this, _, _, cx| {
+                            this.model.active_view = ActiveView::Workspace;
+                            cx.notify();
+                        }),
+                    )),
+            );
+
+        // Estimate available viewport height between top bar and bottom status bar so
+        // Overview centers vertically inside the scroll view while still scrolling cleanly
+        // when the window is smaller than the card.
+        let avail_h = (win_h - 92.0 * scale).max(0.0);
+
+        div()
+            .id("about-scroll")
+            .size_full()
+            .overflow_y_scroll()
+            .child(
+                div()
+                    .w_full()
+                    .min_h(px(avail_h))
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .when(tab == AboutTab::Overview, |d| d.justify_center())
+                    .px(scaled_px(24.0, scale))
+                    .py(scaled_px(24.0, scale))
+                    .child(card),
             )
     }
+}
+
+fn about_kv_row(
+    key: &'static str,
+    pal: &AdPalette,
+    scale: f32,
+    value: AnyElement,
+) -> AnyElement {
+    div()
+        .w_full()
+        .flex()
+        .items_center()
+        .gap(scaled_px(12.0, scale))
+        .child(
+            div()
+                .w(scaled_px(108.0, scale))
+                .flex_shrink_0()
+                .text_size(scaled_px(12.5, scale))
+                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                .text_color(pal.text_muted)
+                .child(key),
+        )
+        .child(div().flex_1().min_w_0().child(value))
+        .into_any_element()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn about_link(
+    id: impl Into<ElementId>,
+    label: &'static str,
+    url: &'static str,
+    color: Hsla,
+    font_size: f32,
+    bold: bool,
+    show_icon: bool,
+    scale: f32,
+) -> AnyElement {
+    div()
+        .id(id)
+        .cursor_pointer()
+        .flex()
+        .items_center()
+        .gap(scaled_px(4.0, scale))
+        .text_size(scaled_px(font_size, scale))
+        .when(bold, |d| d.font_weight(gpui_kit::FontWeight::SEMIBOLD))
+        .text_color(color)
+        .hover(|s| s.underline())
+        .child(label)
+        .when(show_icon, |d| {
+            d.child(lucide_icon(IconName::ExternalLink, (font_size - 1.5).max(10.0) * scale, color))
+        })
+        .on_click(move |_, _, app| {
+            app.open_url(url);
+        })
+        .into_any_element()
 }
 
 fn setting_pills_row(

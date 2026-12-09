@@ -1,6 +1,6 @@
 # ADMaster -- Pure-Rust Studio & DSP Architecture Guidelines
 
-## 1. Repository Architecture (`v3.0.0`)
+## 1. Repository Architecture (`v3.0.1`)
 
 **ADMaster** is a pure-Rust GPU-accelerated desktop GUI studio (`admaster`) and headless CLI (`admaster-cli`) built with `gpui-fast` (`gpui-kit` / `gpui-component`), `rustfft`, `rayon`, AccessKit + TTS/earcons, and external `ffmpeg` / `ffprobe` / `mkvmerge` subprocesses. Legacy Python sync scripts and DescribeAlign were retired in `v2.0.0`, and `egui` / `eframe` were replaced by `gpui-fast` in `v3.0.0`.
 

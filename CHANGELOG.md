@@ -2,7 +2,27 @@
 
 All notable changes to **ADMaster** are documented in this file.
 
-## [3.0.0] - 2026-12-09 (Unpublished / Active Development)
+## [3.0.1] - 2026-12-09
+
+### Fixed
+* **Merge MKV Without Downmixing Main Audio**: `mux_final_mkv` now works even when **Convert Main Reference Audio** is off, preserving untouched original movie audio tracks alongside synced AD tracks and optional commentary tracks.
+* **Pre-Flight Output Skip Detection**: Fixed pre-flight skip checking to resolve custom `ad_filename_pattern` filenames via `format_ad_filename(...)` and skip pre-flight when `Merge MKV` or runtime `{method}` / `{speed}` tokens are active.
+* **Blind Mode Keyboard Shortcut Scoping**: Scoped single-key Blind Mode shortcuts (`O`, `A`, `S`, `P`, `R`, `T`, `L`, `F`, `+`, `-`, `F1`) to the `BlindWorkspace` key context so text fields in Settings are never intercepted.
+* **Crisp Anti-Aliased App Icons**: Replaced raw `512px` SVG downsampling with `2048px -> Lanczos`-downsampled PNG assets (`icon_64.png`, `icon_128.png`, `icon_256.png`) selected by display size for sharp edges at 1x-2x DPI.
+* **Windows Manifest Schema Compliance**: Added architecture-specific `<assemblyIdentity>` and `language="*"` on `Microsoft.Windows.Common-Controls` v6 in `build.rs` (passes `mt.exe -validate_manifest` with exit code 0).
+* **Linux CI Linking**: Added `libxkbcommon-x11-dev`, `libxcb1-dev`, and `libfreetype6-dev` to `.github/workflows/release.yml` so `gpui-fast` links cleanly on Ubuntu runners.
+
+### Added
+* **In-App 8-Second Spot-Check Audio Preview Player**: Added **Play AD** / **Movie** / **Stop** preview buttons on every Spot-Check row (`t - 1.5s`, 8s stereo via FFmpeg + `rodio` / `paplay`) for instant A/B verification inside ADMaster.
+* **Centered v2.0.4-Parity About Screen**: Restored horizontal and vertical centering, hero version badge, full specification table (clickable GitHub link + Copy, OS/arch, License + View Notices jump, Alignment, Mastering, Accessibility, clickable Powered By links, Config File + Reveal), full Credits & MIT Licenses cards with project page links, collapsible full `LICENSE` notice viewer, and Open GitHub / Settings / Back to Workspace footer.
+* **Live Step 2 MKV Track Tag Badges**: Staged AD rows now preview the exact resolved `MKV: <tag>` name live as labels or syntax change.
+* **Simple Mode MKV Merge Toggle**: Added **"Save inside a ready-to-play MKV movie"** toggle directly in Simple Mode.
+* **CLI Parity Flags**: Added `--no-commentary` and `--mkv-ad-pattern <PAT>` to `admaster-cli`.
+* **Faster Dev DSP Tests**: Added `[profile.dev.package]` `opt-level = 2` for `rustfft`, `rayon`, and `num-complex`.
+
+---
+
+## [3.0.0] - 2026-12-09
 
 ### Major Architecture & GPU UI Migration (`gpui-fast`)
 * **Replaced `egui` / `eframe` with `gpui-fast` (`gpui-kit = "=0.13.0"`)**: Rebuilt the entire desktop studio on a GPU-accelerated retained/immediate hybrid engine (`src/gpui_app/`) backed by a shared pure-Rust view model (`src/ui_model.rs`) while keeping headless `admaster-cli` 100% GUI-free (`--no-default-features`).

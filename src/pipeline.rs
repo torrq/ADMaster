@@ -849,7 +849,13 @@ pub fn process_explicit_inputs(
     };
     let ext = out_fmt.extension();
 
-    // Pre-check if all deliverables already exist
+    // Pre-check if all deliverables already exist (skip pre-check when pattern depends on runtime {method}/{speed})
+    let pat_is_dynamic = config.ad_filename_pattern.contains("{method}")
+        || config.ad_filename_pattern.contains("{speed}");
+    let mkv_stem_pre = ref_path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or(&base_title);
     let mut expected_outputs = Vec::new();
     if convert_main {
         if channels >= 6 && !config.stereo_only {
@@ -861,21 +867,36 @@ pub fn process_explicit_inputs(
                 .push(out_dir.join(format!("{} (Night Mode){}{}", base_title, suffix, ext)));
         }
     }
-    for (name, _) in ad_inputs {
-        let label_prefix = if ad_inputs.len() == 1 {
-            format!("{}-AD", base_title)
-        } else {
-            format!("{}-AD [{}]", base_title, name)
-        };
-        expected_outputs
-            .push(out_dir.join(format!("{} (Stereo){}{}", label_prefix, suffix, ext)));
-        if config.generate_night_mode && !config.stereo_only {
-            expected_outputs
-                .push(out_dir.join(format!("{} (Night Mode){}{}", label_prefix, suffix, ext)));
+    if !pat_is_dynamic {
+        for (name, _) in ad_inputs {
+            expected_outputs.push(out_dir.join(config.format_ad_filename(
+                &base_title,
+                mkv_stem_pre,
+                name,
+                ad_inputs.len(),
+                "Stereo",
+                "corr",
+                false,
+                &suffix,
+            )));
+            if config.generate_night_mode {
+                expected_outputs.push(out_dir.join(config.format_ad_filename(
+                    &base_title,
+                    mkv_stem_pre,
+                    name,
+                    ad_inputs.len(),
+                    "Night Mode",
+                    "corr",
+                    false,
+                    &suffix,
+                )));
+            }
         }
     }
 
-    let all_exist = !expected_outputs.is_empty()
+    let all_exist = !pat_is_dynamic
+        && !config.mux_final_mkv
+        && !expected_outputs.is_empty()
         && expected_outputs.iter().all(|p| {
             p.exists() && fs::metadata(p).map(|m| m.len()).unwrap_or(0) > 1000
         });
@@ -1668,6 +1689,11 @@ pub fn process_explicit_inputs(
                 .unwrap_or(false)
         {
             let main_stereo = out_dir.join(format!("{} (Stereo){}{}", base_title, suffix, ext));
+            let main_stereo_opt = if convert_main && main_stereo.exists() {
+                Some(main_stereo.as_path())
+            } else {
+                None
+            };
             let track_inputs: Vec<(String, String)> = ad_results
                 .iter()
                 .map(|res| {
@@ -1688,7 +1714,13 @@ pub fn process_explicit_inputs(
                 }
             }
 
-            if main_stereo.exists() && !ad_stereos.is_empty() {
+            if ad_stereos.is_empty() {
+                emit_log(
+                    "  [WARNING] Skipping MKV multiplexing: no synced AD stereo deliverable found."
+                        .to_string(),
+                );
+                tracker.skip_weight(1.0);
+            } else {
                 let mkv_dest_dir = if !config.custom_mkv_dir.trim().is_empty() {
                     PathBuf::from(config.custom_mkv_dir.trim())
                 } else {
@@ -1722,10 +1754,10 @@ pub fn process_explicit_inputs(
                         "Merging video & synced audio into final MKV...",
                         1000,
                     );
-                    mux_final_mkv(
+                    let mux_summary = mux_final_mkv(
                         mkvmerge_bin,
                         ref_path,
-                        &main_stereo,
+                        main_stereo_opt,
                         &ad_stereos,
                         config.include_commentary,
                         &target_mkv,
@@ -1736,9 +1768,10 @@ pub fn process_explicit_inputs(
                     let sz_mb = (fs::metadata(&target_mkv).map(|m| m.len()).unwrap_or(0) as f64)
                         / (1024.0 * 1024.0);
                     emit_log(format!(
-                        "  [SUCCESS] Saved Final MKV: {} ({:.1} MB)",
+                        "  [SUCCESS] Saved Final MKV: {} ({:.1} MB) [{}]",
                         target_mkv.display(),
-                        sz_mb
+                        sz_mb,
+                        mux_summary
                     ));
                     final_mkv_out = Some(target_mkv);
                 } else {

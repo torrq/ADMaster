@@ -306,6 +306,14 @@ fn parse_cli_args_with_mode(
                 headless = true;
                 config.mux_final_mkv = true;
             }
+            "--no-commentary" => {
+                headless = true;
+                config.include_commentary = false;
+            }
+            "--mkv-ad-pattern" => {
+                headless = true;
+                config.mkv_ad_track_pattern = need_val!().to_string();
+            }
             "--mkv-dir" => {
                 headless = true;
                 config.custom_mkv_dir = need_val!().to_string();
@@ -624,7 +632,9 @@ Deliverables & Encoding:\n\
   --bitrate <KBPS>          Output stereo bitrate for lossy formats (e.g. 128, 192, 256, 320)\n\
   --surround-bitrate <KBPS> 5.1 Surround AC3 bitrate when converting main audio (384, 448, 640)\n\
   --wav                     Shorthand for --format wav (16-bit 48kHz PCM WAV)\n\
-  --mux                     Multiplex final MKV (video + stereo audio + English subtitles) via mkvmerge\n\
+  --mux                     Multiplex final MKV (video + audio + synced AD + English subtitles) via mkvmerge\n\
+  --no-commentary           Exclude source commentary audio tracks when multiplexing final MKV\n\
+  --mkv-ad-pattern <PAT>    MKV AD track name syntax (default: \"AD, Stereo{{tag_paren}}\")\n\
   --mkv-dir <DIR>           Destination directory for final multiplexed MKV\n\
   -m, --mux-video <PATH>    Multiplex a preview video sample MKV\n\
   --preview <SECONDS>       Render only the first N seconds for rapid sync verification\n\
