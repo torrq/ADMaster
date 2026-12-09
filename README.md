@@ -6,6 +6,9 @@
 
 Audio Description tracks often start a few seconds early or late, play at a slightly different speed (such as European PAL television speed versus standard film speed), or come from a slightly different edition of a movie with extra or shortened scenes. ADMaster listens to the background music and sound effects in both files, lines them up automatically, smoothly fills in any missing scenes from the movie's own soundtrack, and saves clean audio files or a finished MKV movie.
 
+<p align="center"><img width="846" height="838" alt="image" src="https://github.com/user-attachments/assets/470c83fb-f491-4440-80a7-175e86e6ce6d" /></p>
+
+
 ## Three Ways to Use ADMaster
 
 You can switch between three built-in modes at any time from the top bar or by pressing `Ctrl+Alt+B`.
