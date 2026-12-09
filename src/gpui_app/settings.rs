@@ -1188,6 +1188,14 @@ impl AdmasterRoot {
             ("Movie US A".to_string(), "Movie.US.A".to_string()),
             ("Movie US B".to_string(), "Movie.US.B".to_string()),
         ]);
+        let p_single_plain = self
+            .model
+            .config
+            .resolve_ad_mkv_track_names(&[("Narrator".to_string(), "Movie_AD".to_string())]);
+        let p_multi_plain = self.model.config.resolve_ad_mkv_track_names(&[
+            ("Narrator A".to_string(), "Movie_AD_A".to_string()),
+            ("Narrator B".to_string(), "Movie_AD_B".to_string()),
+        ]);
 
         let mkv_tag_card = section_card(
             pal,
@@ -1314,6 +1322,14 @@ impl AdmasterRoot {
                             div()
                                 .text_color(pal.text_secondary)
                                 .child(format!("2x US (no New):  {}  |  {}", p_multi_us[0], p_multi_us[1])),
+                        )
+                        .child(
+                            div()
+                                .text_color(pal.text_secondary)
+                                .child(format!(
+                                    "No US/UK:  {}   |   Multiple:  {}  |  {}",
+                                    p_single_plain[0], p_multi_plain[0], p_multi_plain[1]
+                                )),
                         ),
                 )
                 .into_any_element(),

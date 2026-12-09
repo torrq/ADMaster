@@ -330,6 +330,12 @@ mod tests {
             cfg.resolve_ad_mkv_track_names(&[("Narrator".to_string(), "Movie_AD".to_string())]);
         assert_eq!(single_plain, vec!["AD, Stereo"]);
 
+        let multi_plain = cfg.resolve_ad_mkv_track_names(&[
+            ("Narrator A".to_string(), "Movie_AD_A".to_string()),
+            ("Narrator B".to_string(), "Movie_AD_B".to_string()),
+        ]);
+        assert_eq!(multi_plain, vec!["AD, Stereo (1)", "AD, Stereo (2)"]);
+
         cfg.mkv_ad_track_pattern = "AD{tag_paren}".to_string();
         assert_eq!(
             cfg.resolve_ad_mkv_track_names(&[("UK".to_string(), "Movie.UK".to_string())]),
