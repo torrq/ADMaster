@@ -1800,6 +1800,7 @@ mod tests {
             confidence,
             is_pal,
             speed_stretch: if is_pal { Some(1.0427) } else { None },
+            pitch_preserved: false,
             winner_anchors: 84,
             total_anchors: 100,
             runner_ups: Vec::new(),

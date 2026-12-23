@@ -2,12 +2,9 @@
 
 # ADMaster
 
-**ADMaster** (`v3.0.3`) is a free desktop app for Windows, macOS, and Linux that lines up Audio Description (AD) tracks with your movie files and optionally combines them into one ready-to-play MKV video.
+**ADMaster** (`v3.0.4`) is a free desktop app for Windows, macOS, and Linux that lines up Audio Description (AD) tracks with your movie files and optionally combines them into one ready-to-play MKV video.
 
 Audio Description tracks often start a few seconds early or late, play at a slightly different speed (such as European PAL television speed versus standard film speed), or come from a slightly different edition of a movie with extra or shortened scenes. ADMaster listens to the background music and sound effects in both files, lines them up automatically, smoothly fills in any missing scenes from the movie's own soundtrack, and saves clean audio files or a finished MKV movie.
-
-<p align="center"><img width="846" height="838" alt="image" src="https://github.com/user-attachments/assets/470c83fb-f491-4440-80a7-175e86e6ce6d" /></p>
-
 
 ## Three Ways to Use ADMaster
 
@@ -57,15 +54,13 @@ Blind Mode is designed from the ground up for screen-reader users, low-vision us
 
 ### Step 1: Download ADMaster
 
-Download the latest release for your operating system directly below (or browse all versions on the [ADMaster Releases page on GitHub](https://github.com/torrq/ADMaster/releases)):
+Download the package for your operating system from the [ADMaster Releases page on GitHub](https://github.com/torrq/ADMaster/releases):
 
-| Operating System | Architecture / Requirement | Direct Download | How to Run |
-| :--- | :--- | :--- | :--- |
-| **Windows** | 64-bit (`x86_64`) | [Download for Windows (.zip)](https://github.com/torrq/ADMaster/releases/latest/download/admaster-windows-x86_64.zip) | Extract the zip and run `admaster.exe` |
-| **macOS** | Universal (Apple Silicon & Intel, macOS 11+) | [Download for macOS (.zip)](https://github.com/torrq/ADMaster/releases/latest/download/admaster-macos-universal.zip) | Extract the zip and open `ADMaster.app` |
-| **Linux** | 64-bit (`x86_64`, glibc 2.28 or newer) | [Download for Linux (.tar.gz)](https://github.com/torrq/ADMaster/releases/latest/download/admaster-linux-x86_64.tar.gz) | Extract the archive and run `./admaster` |
+* **Windows (64-bit)**: Extract `admaster-windows-x86_64.zip` and run `admaster.exe`.
+* **macOS (Apple Silicon and Intel)**: Extract `admaster-macos-universal.zip` and open `ADMaster.app`.
+* **Linux (64-bit, glibc 2.28 or newer)**: Extract `admaster-linux-x86_64.tar.gz` and run `./admaster`.
 
-Each package includes both the desktop app (`admaster`) and the standalone command-line tool (`admaster-cli`). You can also verify file integrity with [SHA256SUMS.txt](https://github.com/torrq/ADMaster/releases/latest/download/SHA256SUMS.txt).
+Each download also includes the standalone `admaster-cli` command-line program for scripting and headless automation.
 
 ### Step 2: Set Up FFmpeg and MKVToolNix in One Click
 
@@ -114,13 +109,13 @@ The sections below provide exact architectural, DSP, command-line, and build det
 2. **3-Band Narration Speech Suppression (`src/dsp/filters.rs`)**:
    4th-order zero-phase Butterworth SOS `filtfilt` cascade splits audio into Low (`< 250 Hz`, weight `1.0`), Mid/Speech (`250 - 1200 Hz`, weight `0.2`), and High (`> 1200 Hz`, weight `0.8`), attenuating narrator dialogue so correlation locks onto score and sound effects.
 3. **Automatic STFT Landmark Constellation PAL Speed Prober (`src/dsp/fingerprint.rs`)**:
-   In `PalMode::AutoDetect`, always decodes at native `1.0x` first (never inferring PAL from `[UK]` tags or shorter duration). Extracts STFT spectral peak constellation pairs with 70th-percentile peak flooring and performs single-pass `O(n_matches)` bucket histogram matching at `1.0x` (`23.976 fps`) and `1.042709x` (`25.0 fps`). Confirmed PAL transfers use dynamic sample-rate clock restoration (`asetrate = input_sr * (23.976023976 / 25.0)` followed by `aresample=48000`) probed from the actual input sample rate (`48000 -> 46033.966`, `44100 -> 42293.706`) rather than `atempo`.
+   In `PalMode::AutoDetect`, always decodes at native `1.0x` first (never inferring PAL from `[UK]` tags or shorter duration). `probe_speed_transfer` extracts STFT spectral peak constellation pairs with 70th-percentile peak flooring and performs single-pass `O(n_matches)` bucket histogram matching at `1.0x` (`23.976 fps`) and the standard transfer ratios (`1.042709x` / `25.0 fps`, `25/24`, and their inverses). A PAL speed-up that also moved the pitch is restored with dynamic sample-rate clock restoration, built by `media::speed_correction_filters` as an exact integer ratio (`asetrate=R,aresample=O,asetrate=out`; ffmpeg rounds a fractional `asetrate` to whole hertz, which drifts ~50 ms per 2 h at 44.1 kHz) from the actual input sample rate. When the native alignment is already strong but its offset drifts along a standard ratio (>= 70% of matches within 1 s of the line over >= 120 s), the AD is a pitch-corrected tempo-only transfer and is corrected with `atempo=1/ratio` instead, so the narrator keeps its original pitch (`pitch_preserved` in `sync_params.json`).
 4. **100-Anchor Packed SIMD FFT Cross-Correlation (`src/dsp/correlation.rs`)**:
    Evaluates 100 anchors across `5%..88%` of the timeline in parallel via `rayon` using thread-local cached 5-smooth `f32` SIMD FFTs (`rustfft`) with 2-real-in-1 Hermitian packing and parabolic sub-sample peak interpolation. Defines `winner_offset = t_ad - t_vid` (`> 0` trims start via post-input `-ss`; `< 0` prepends silence via `adelay`).
 5. **Second-Order Viterbi Lattice & Monotone PCHIP Streaming Warp (`src/dsp/warp.rs`)**:
-   When non-linear drift or scene cuts are detected (or `--force-warp` is set), receives `offset_hint = -winner_offset` (`t_vid - t_ad`), pre-computes 4 kHz 3-band signals, runs fingerprint-guided tight interior search + second-order Viterbi candidate lattice DP, filters micro-blip spurs, nudges cut boundaries into narrator silence windows, fits strictly monotone Fritsch-Carlson PCHIP cubic splines, and renders the 48 kHz warped audio in 30-second streaming chunks via 4-point Catmull-Rom cubic interpolation (`< 35 MB` peak RAM).
+   When non-linear drift or scene cuts are detected (or `--force-warp` is set), receives `offset_hint = -winner_offset` (`t_vid - t_ad`), pre-computes 4 kHz 3-band signals, runs fingerprint-guided tight interior search + second-order Viterbi candidate lattice DP, filters micro-blip spurs, nudges cut boundaries into narrator silence windows, fits strictly monotone Fritsch-Carlson PCHIP cubic splines, and renders the 48 kHz warped audio in 30-second streaming chunks via 4-point Catmull-Rom cubic interpolation (`< 35 MB` peak RAM). AD-only recaps (a "previously on..." block the video does not have) are confirmed against the waveform by `src/dsp/insertions.rs` and dropped from the render instead of being matched to the earlier scene they recap.
 6. **Windowed Reference Master Audio Gap Filling (`src/dsp/gap_fill.rs`)**:
-   Detects timeline voids `>= 0.25 s` from spline endpoint offset discontinuities and splices level-matched (`-2.0 dB` RMS capped) reference soundtrack audio across each void using `50 ms` equal-power cosine crossfades via windowed random-access WAV reads (`< 15 MB` peak RAM).
+   Detects timeline voids `>= 0.25 s` from spline endpoint offset discontinuities and splices level-matched (`-2.0 dB` RMS capped) reference soundtrack audio across each void using `50 ms` equal-power cosine crossfades via windowed random-access WAV reads (`< 15 MB` peak RAM). In single-offset mode an outro the AD never covered (the AD ends before the video) is handled by first padding the rendered WAV with silence to the video length, so the same void filling applies to the intro and the outro.
 7. **Track-by-Track Orchestration, BS.775 Downmix, EBU R128 & MKV Muxing (`src/pipeline.rs`)**:
    * Decodes the movie 8 kHz reference once lazily, then processes each staged AD track end-to-end (align -> free 8 kHz ref buffer -> persist `sync_params.json` -> render & encode deliverables) before starting the next track.
    * **ITU-R BS.775 2.0 Stereo Downmix** (applied whenever surround `channels >= 6`):

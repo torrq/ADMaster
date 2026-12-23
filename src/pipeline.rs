@@ -2,7 +2,7 @@ use crate::config::{AppConfig, OutputFormat, PalMode, SyncMode};
 use crate::dsp::correlation::{
     evaluate_anchor_correlations, find_offset_candidates, AnchorMeasurement, OffsetCluster,
 };
-use crate::dsp::fingerprint::{detect_speed_pal, fingerprint_align};
+use crate::dsp::fingerprint::{fingerprint_align, probe_speed_transfer};
 use crate::dsp::gap_fill::{fill_master_audio_gaps_windowed, FilledGapReport};
 use crate::dsp::warp::{
     build_candidate_lattice, decode_warp_path, fit_and_refine_warp, render_warped_wav_streaming,
@@ -10,7 +10,8 @@ use crate::dsp::warp::{
 };
 use crate::media::{
     apply_no_window, format_stream_selector, get_audio_info, mux_final_mkv, mux_video_sample,
-    predecode_to_mono_wav, read_wav_mono_f32, run_cancellable_command, ToolPaths,
+    predecode_to_mono_wav, predecode_to_mono_wav_ex, read_wav_mono_f32, run_cancellable_command,
+    ToolPaths,
     PAN_STEREO_BS775,
 };
 use crossbeam_channel::Sender;
@@ -68,6 +69,9 @@ pub struct TrackSyncResult {
     pub confidence: f64,
     pub is_pal: bool,
     pub speed_stretch: Option<f64>,
+    /// The AD's pitch was already corrected at transfer: undo the tempo only (no pitch change).
+    #[serde(default)]
+    pub pitch_preserved: bool,
     pub winner_anchors: usize,
     pub total_anchors: usize,
     pub runner_ups: Vec<OffsetCluster>,
@@ -642,6 +646,10 @@ struct CachedTrackSync {
     is_pal: bool,
     #[serde(default)]
     speed_stretch: Option<f64>,
+    /// Tempo-only speed transfer (pitch untouched). Absent in caches written before this field
+    /// existed, which correctly reads as `false` (the old sample-rate correction).
+    #[serde(default)]
+    pitch_preserved: bool,
     #[serde(default)]
     warp_plan: Option<WarpPlan>,
 }
@@ -1060,6 +1068,7 @@ pub fn process_explicit_inputs(
                     confidence: c_entry.confidence,
                     is_pal: c_entry.is_pal,
                     speed_stretch: c_entry.speed_stretch,
+                    pitch_preserved: c_entry.pitch_preserved,
                     winner_anchors: config.anchors,
                     total_anchors: config.anchors,
                     runner_ups: Vec::new(),
@@ -1115,6 +1124,10 @@ pub fn process_explicit_inputs(
         const PAL_TO_NTSC_STRETCH: f64 = 25.0 / 23.976023976;
         let mut is_pal_track = false;
         let mut detected_stretch: Option<f64> = None;
+        // True when the AD's pitch already matches the reference (a tempo-only 25fps transfer).
+        // Such an AD must be corrected with a tempo stretch (atempo); a sample-rate change
+        // (asetrate) would also pull the narrator's pitch down by the same ~4.1%.
+        let mut pitch_preserved = false;
         let mut baseline_fp = None;
 
         tracker.begin_task(
@@ -1217,16 +1230,23 @@ pub fn process_explicit_inputs(
                         format!("[{}] Probing acoustic landmarks for PAL speed shift...", name),
                         0.6,
                     );
-                    let (det_pal, ratio, matches, fp_res) =
-                        detect_speed_pal(ref_samples, &native_samples, 8000);
-                    baseline_fp = Some(fp_res);
+                    let probe = probe_speed_transfer(ref_samples, &native_samples, 8000);
+                    let (det_pal, ratio, matches) = (probe.detected, probe.ratio, probe.matches);
+                    baseline_fp = Some(probe.fp);
                     if det_pal {
                         emit_log(format!(
                             "  [SPEED PROBE] Acoustic landmark probe detected speed transfer (stretch x{:.5}, {} matches) for [{}]!",
                             ratio, matches, name
                         ));
+                        if probe.pitch_preserved {
+                            emit_log(format!(
+                                "  [SPEED PROBE] Pitch is unchanged versus the reference: correcting tempo only (atempo x{:.5}), the narrator's pitch is kept for [{}].",
+                                1.0 / ratio, name
+                            ));
+                        }
                         is_pal_track = true;
                         detected_stretch = Some(ratio);
+                        pitch_preserved = probe.pitch_preserved;
                     } else if matches > 0 {
                         emit_log(format!(
                             "  [SPEED PROBE] Confirmed native 1.0x speed for [{}] ({} landmark matches).",
@@ -1240,7 +1260,9 @@ pub fn process_explicit_inputs(
                         "\nAnalyzing acoustic correlation for [{}] (Speed x{:.5} @ {} Hz)...",
                         name, stretch, ad_sr
                     ));
-                    let ad_8k_wav = predecode_to_mono_wav(
+                    // Decode the analysis copy with the SAME speed correction the render will use
+                    // (tempo-only for a pitch-preserved AD), so analysis and output share one timeline.
+                    let ad_8k_wav = predecode_to_mono_wav_ex(
                         &tools.ffmpeg,
                         ad_path,
                         &scratch_dir,
@@ -1248,6 +1270,7 @@ pub fn process_explicit_inputs(
                         8000,
                         None,
                         Some(stretch),
+                        pitch_preserved,
                         ad_sr,
                         config.threads,
                         Some(ad_dur * stretch),
@@ -1555,6 +1578,16 @@ pub fn process_explicit_inputs(
                 plan.explicit_gaps.len(),
                 plan.confidence * 100.0
             ));
+            for ins in &plan.insertions {
+                emit_log(format!(
+                    "  [WARP] AD-only insertion (recap) dropped: AD {:.2}s-{:.2}s ({:.1}s) at video {:.2}s | evidence {:.2}",
+                    ins.ad_start,
+                    ins.ad_end,
+                    ins.ad_end - ins.ad_start,
+                    ins.video_time,
+                    ins.score
+                ));
+            }
             warp_plan = Some(plan);
         } else {
             // Calibrate single-offset correlation confidence from anchor consensus ratio + peak quality
@@ -1595,6 +1628,7 @@ pub fn process_explicit_inputs(
                 method: method.clone(),
                 is_pal: is_pal_track,
                 speed_stretch: detected_stretch,
+                pitch_preserved,
                 warp_plan: warp_plan.clone(),
             },
         );
@@ -1625,6 +1659,7 @@ pub fn process_explicit_inputs(
                 confidence: winner_peak,
                 is_pal: is_pal_track,
                 speed_stretch: detected_stretch,
+                pitch_preserved,
                 winner_anchors: winner_count,
                 total_anchors: measurements.len(),
                 runner_ups: candidates.into_iter().skip(1).take(3).collect(),
@@ -1861,7 +1896,15 @@ pub fn process_explicit_inputs(
         emit_log(format!("    Global Offset: {:+.3}s", res.offset));
         emit_log(format!(
             "    PAL Slowdown : {}",
-            if res.is_pal { "Yes (25fps -> 23.976fps)" } else { "No (1.0x Native)" }
+            if res.is_pal {
+                if res.pitch_preserved {
+                    "Yes (25fps -> 23.976fps, tempo only: pitch preserved)"
+                } else {
+                    "Yes (25fps -> 23.976fps)"
+                }
+            } else {
+                "No (1.0x Native)"
+            }
         ));
         emit_log(format!("    Confidence   : {:.1}%", res.confidence * 100.0));
 
@@ -2428,8 +2471,14 @@ where
                 })
                 .filter(|&s| s.is_finite() && s > 0.5 && s < 2.0 && (s - 1.0).abs() > 1e-5);
             if let Some(stretch) = active_stretch {
-                let target_clock = (ad_sr as f64) / stretch;
-                filters.push(format!("asetrate={:.8}", target_clock));
+                // Same correction as the analysis decode: atempo when the pitch is preserved,
+                // otherwise an exact-rate asetrate chain (see media::speed_correction_filters).
+                filters.extend(crate::media::speed_correction_filters(
+                    ad_sr,
+                    stretch,
+                    48000,
+                    res.pitch_preserved,
+                ));
             }
             filters.push("aresample=48000".to_string());
 
@@ -2569,8 +2618,13 @@ where
             })
             .filter(|&s| s.is_finite() && s > 0.5 && s < 2.0 && (s - 1.0).abs() > 1e-5);
         if let Some(stretch) = active_stretch {
-            let target_clock = (ad_sr as f64) / stretch;
-            wav_filters.push(format!("asetrate={:.8}", target_clock));
+            // Same correction as the analysis decode (see the warp-mode render above).
+            wav_filters.extend(crate::media::speed_correction_filters(
+                ad_sr,
+                stretch,
+                48000,
+                res.pitch_preserved,
+            ));
             wav_filters.push("aresample=48000".to_string());
         } else if (res.atempo - 1.0).abs() > 0.00001 {
             wav_filters.push(format!("atempo={:.8}", res.atempo));
@@ -2651,12 +2705,19 @@ where
 
         // Fill intro delay or end credits gap if present
         if config.gap_fill && temp_wav.exists() {
+            // Gaps are (start_sec, end_sec, length_sec) on the output (= video) timeline.
             let mut single_gaps = Vec::new();
+            // Length of the rendered AD WAV. It ends where the AD ends, so it is shorter than the
+            // video whenever the AD lacks the outro (promos, credits) that the video still has.
+            let mut wav_secs = 0.0_f64;
             if let Ok(ad_w_info) = get_audio_info(ffprobe_bin, &temp_wav, "a:0") {
+                wav_secs = ad_w_info.duration;
+                // Intro: the AD starts later than the video (negative offset = leading void).
                 if res.offset < -0.20 {
                     let intro_gap = res.offset.abs();
                     single_gaps.push((0.0, intro_gap, intro_gap));
                 }
+                // Outro: the AD ends more than a second before the video does.
                 if ad_w_info.duration > 0.0 && ad_w_info.duration < render_duration - 1.0 {
                     single_gaps.push((
                         ad_w_info.duration,
@@ -2666,6 +2727,26 @@ where
                 }
             }
             if !single_gaps.is_empty() {
+                // The gap filler only writes INSIDE the existing WAV (it clamps every gap to the file
+                // length), so an outro that lies beyond the end of a short AD would be silently
+                // skipped. Extend the WAV with digital silence out to the end of the furthest gap
+                // first; the filler then treats it like any other silent void. (Warp mode renders
+                // into a full-length buffer and never needed this.)
+                let furthest_end = single_gaps.iter().map(|g| g.1).fold(0.0_f64, f64::max);
+                if furthest_end > wav_secs + 0.01 {
+                    match crate::media::pad_wav_with_silence(&temp_wav, furthest_end) {
+                        Ok(true) => {}
+                        // Declined (unsupported layout): say so, because the outro will stay unfilled.
+                        Ok(false) => emit_log(
+                            "  [GAP FILL] Warning: the synced AD WAV could not be extended, so the outro will not be filled."
+                                .to_string(),
+                        ),
+                        Err(e) => emit_log(format!(
+                            "  [GAP FILL] Warning: could not extend the synced AD to cover the outro: {}",
+                            e
+                        )),
+                    }
+                }
                 let filled = fill_master_audio_gaps_windowed(
                     ffmpeg_bin,
                     &temp_wav,

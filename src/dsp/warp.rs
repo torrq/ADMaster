@@ -1,6 +1,7 @@
 use crate::dsp::correlation::{normalized_sliding_correlation, parabolic_peak_refine};
 use crate::dsp::filters::{Butter4Lowpass, BAND_EDGES, BAND_WEIGHTS};
 use crate::dsp::fingerprint::FingerprintResult;
+use crate::dsp::insertions::{locate_insertions, Insertion};
 use crate::media::{WavStreamReader, WavStreamWriter};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -194,6 +195,9 @@ pub struct WarpPlan {
     pub anchor_points: Vec<WarpPoint>,
     pub cuts: Vec<WarpCut>,
     pub explicit_gaps: Vec<(f64, f64, f64)>,
+    /// Waveform-confirmed AD-only spans (e.g. recaps) that are dropped from the render.
+    #[serde(default)]
+    pub insertions: Vec<Insertion>,
     pub confidence: f64,
     pub global_offset: f64,
 }
@@ -273,11 +277,12 @@ where
     let min_peak_dist = (win_samples / 4).max(1);
     let min_score = 0.28_f64;
 
-    if ad.len() <= win_samples {
+    if ad.len() < win_samples {
         return Vec::new();
     }
 
-    let ad_positions: Vec<usize> = (0..ad.len() - win_samples).step_by(step_samples).collect();
+    // Inclusive of the final legal window position, so the tail of the AD is always analysed.
+    let ad_positions: Vec<usize> = (0..=ad.len() - win_samples).step_by(step_samples).collect();
     let total_windows = ad_positions.len();
     let use_fp = fp.filter(|f| f.is_strong());
     let completed = std::sync::atomic::AtomicUsize::new(0);
@@ -418,8 +423,11 @@ where
 
                 // Find local peaks separated by at least min_peak_dist
                 let mut raw_peaks: Vec<(usize, f64)> = Vec::new();
-                for i in 1..corr.len().saturating_sub(1) {
-                    if corr[i] >= min_score && corr[i] >= corr[i - 1] && corr[i] >= corr[i + 1] {
+                // The first and last legal lags count as peaks when they beat their one neighbour.
+                for i in 0..corr.len() {
+                    let left = i.checked_sub(1).map_or(f64::NEG_INFINITY, |k| corr[k]);
+                    let right = corr.get(i + 1).copied().unwrap_or(f64::NEG_INFINITY);
+                    if corr[i] >= min_score && corr[i] >= left && corr[i] >= right {
                         raw_peaks.push((i, corr[i]));
                     }
                 }
@@ -877,9 +885,56 @@ pub fn fit_and_refine_warp(
             anchor_points: Vec::new(),
             cuts: Vec::new(),
             explicit_gaps: Vec::new(),
+            insertions: Vec::new(),
             confidence: 0.0,
             global_offset: 0.0,
         };
+    }
+
+    // --- AD-only insertions (recaps) -----------------------------------------------------------
+    // A "previously on..." recap in the AD correlates strongly with the earlier scene it recaps,
+    // so the decoded path jumps back in video time and the overlapping matches can disqualify a
+    // whole real scene. `locate_insertions` re-checks every candidate against the raw waveforms
+    // (see dsp/insertions.rs) and only returns spans confirmed on both sides of the join.
+    //
+    // The threshold is never allowed below 2.0 s: that is the value the detector was tuned with
+    // upstream, while the user's discontinuity setting (default 0.8 s) is meant for ordinary cuts
+    // and a smaller value here would only make false insertions more likely.
+    //
+    // Each confirmed span is rewritten in the path as two points pinned to the SAME video instant
+    // (`ad_start` and `ad_end` both map to `video_time`). The offset jump splits the spline there,
+    // and since the span has zero video duration it renders as nothing.
+    let insertions = locate_insertions(
+        &path,
+        y_vid_8k,
+        y_ad_8k,
+        sr_8k,
+        discontinuity_threshold.max(2.0),
+    );
+    let mut path = path;
+    for edit in &insertions {
+        // Drop every path point inside the span (they are the false matches against the earlier
+        // scene); the 50 ms margins keep points that genuinely belong to the neighbouring audio.
+        // The path stays sorted by AD time: before-points < ad_start < ad_end < after-points.
+        let mut rebuilt: Vec<WarpPoint> = path
+            .iter()
+            .copied()
+            .filter(|p| p.source_time < edit.ad_start - 0.05)
+            .collect();
+        for t in [edit.ad_start, edit.ad_end] {
+            rebuilt.push(WarpPoint {
+                source_time: t,
+                target_time: edit.video_time,
+                confidence: edit.score,
+                is_anchor: false,
+            });
+        }
+        rebuilt.extend(
+            path.iter()
+                .copied()
+                .filter(|p| p.source_time > edit.ad_end + 0.05),
+        );
+        path = rebuilt;
     }
 
     let raw_segs = split_at_discontinuities(&path, discontinuity_threshold);
@@ -929,7 +984,14 @@ pub fn fit_and_refine_warp(
         for i in 0..last_idx {
             let a_end = segment_ranges[i].1;
             let b_start = segment_ranges[i + 1].0;
-            if b_start > a_end {
+            // An insertion is the one place where a gap in AD time is intentional: the AD span
+            // between the two segments must stay unassigned (not be split at the midpoint) so the
+            // recap is dropped rather than played on one side of the cut. The 0.5 s tolerance
+            // absorbs anchor selection moving a segment end slightly.
+            let is_insertion = insertions
+                .iter()
+                .any(|e| (a_end - e.ad_start).abs() < 0.5 && (b_start - e.ad_end).abs() < 0.5);
+            if b_start > a_end && !is_insertion {
                 let mid = 0.5 * (a_end + b_start);
                 segment_ranges[i].1 = mid;
                 segment_ranges[i + 1].0 = mid;
@@ -996,6 +1058,7 @@ pub fn fit_and_refine_warp(
         anchor_points: all_anchors,
         cuts,
         explicit_gaps,
+        insertions,
         confidence: calibrated_conf,
         global_offset,
     }
@@ -1849,7 +1912,11 @@ where
             continue;
         }
         let out_s = ((vid_start * sr_f).ceil() as u64).min(total_out_frames);
-        let out_e = (((vid_end * sr_f).floor() as u64) + 1).min(total_out_frames);
+        // Exclusive end of this span's output samples. The old `floor(..) + 1` also claimed one
+        // extra sample whenever the end fell exactly on a sample boundary, so two touching ranges
+        // (e.g. either side of a dropped recap) both wrote that sample, letting one sample of the
+        // excluded audio leak into the neighbour. `ceil` ends the range exactly at the boundary.
+        let out_e = ((vid_end * sr_f).ceil() as u64).min(total_out_frames);
         if out_e > out_s {
             specs.push(SegmentRenderSpec {
                 inv_spline: sp.invert(seg_range),

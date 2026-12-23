@@ -89,15 +89,22 @@ ADMaster's native Rust **Time-Warp** engine (`src/dsp/warp.rs`) activates automa
 
 ### 1. PAL Speedup vs. Native 1.0x Alternate Cuts / UK Releases
 * **Pitfall**: Assuming a `[UK]` filename tag or a shorter total runtime implies a 25.0 fps PAL speedup corrupts native 1.0x tracks by slowing them down 4.27%.
-* **Rule**: In `AutoDetect` mode, always decode at native `1.0x` and let the STFT acoustic landmark prober (`detect_speed_pal`) verify whether a true `1.042709x` (`25.0 / 23.976024`) speed transfer exists. Use `--pal` or `--no-pal` only to explicitly override auto-detection.
+* **Rule**: In `AutoDetect` mode, always decode at native `1.0x` and let the STFT acoustic landmark prober (`probe_speed_transfer`) verify whether a true `1.042709x` (`25.0 / 23.976024`) speed transfer exists. Use `--pal` or `--no-pal` only to explicitly override auto-detection.
 
 ### 2. Dynamic Sample-Rate Handling for `asetrate` PAL Restoration
 * Sample-accurate PAL -> Film conversion adjusts the sample clock rather than using WSOLA `atempo`:
-  `asetrate = input_sr * (23.976023976 / 25.0)`, followed by `aresample=48000`.
+  `asetrate = input_sr * (23.976023976 / 25.0)`, followed by `aresample=48000`. ffmpeg rounds `asetrate` to whole hertz, so build it through `media::speed_correction_filters` as an exact integer ratio (`asetrate=R,aresample=O,asetrate=out`; 44.1 kHz PAL -> 48 kHz is `42336 / 48048`).
 * Always probe the input sample rate first:
   * `48,000 Hz` input -> `asetrate=46033.966`
   * `44,100 Hz` input -> `asetrate=42293.706`
 * Never hardcode `46033.966 Hz` on a `44.1 kHz` file (that speeds it up by +4.3% instead of slowing it down).
+
+### 2b. Pitch-Preserved (Tempo-Only) AD Transfers
+* **Pitfall**: Some ADs are a 25 fps conversion with the pitch corrected. They match strongly at native `1.0x` (landmarks are frequency based) while the offset drifts ~4.27%, which used to be mistaken for native speed and produced dozens of phantom cuts and voids.
+* **Rule**: When `probe_speed_transfer` reports `pitch_preserved`, correct with `atempo=1/ratio` only. `asetrate` would lower the narrator about 73 cents. The flag is stored in `sync_params.json` and analysis and render must use the same correction.
+
+### 2c. Outro Gap Fill in Single-Offset Mode
+* The gap filler only writes inside the existing WAV, so `pipeline.rs` pads the AD WAV with silence to the video length (`media::pad_wav_with_silence`) before filling an outro the AD never covered.
 
 ### 3. Strict 2.0 Stereo Downmixing for Surround Sources
 * Passing `-af "alimiter=..."` or `-af "loudnorm=..."` on a 5.1/7.1 source without the ITU-R BS.775 pan matrix and `-ac 2` retains all 6 channels. Always include both the pan matrix and `-ac 2 -ar 48000`.

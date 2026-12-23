@@ -559,15 +559,88 @@ fn fit_residual_speed_slope(fp: &FingerprintResult) -> f64 {
     0.0
 }
 
-/// Automatic Acoustic Landmark PAL / Speed Prober (matches ADSync align/speed.py):
+/// Standard film / PAL transfer ratios (AD speed relative to the video timeline).
+const STANDARD_SPEED_RATIOS: [f64; 4] = [
+    25.0 / 23.976023976, // PAL AD (fast) vs 23.976fps NTSC film video
+    25.0 / 24.0,         // PAL AD (fast) vs 24.000fps cinema video
+    23.976023976 / 25.0, // 23.976fps AD vs 25fps PAL video
+    24.0 / 25.0,         // 24.000fps AD vs 25fps PAL video
+];
+
+/// Outcome of the automatic speed probe.
+#[derive(Debug, Clone)]
+pub struct SpeedProbe {
+    /// A genuine speed transfer was found; `ratio` is the stretch to apply to the AD.
+    pub detected: bool,
+    pub ratio: f64,
+    pub matches: usize,
+    /// The AD keeps the original pitch (tempo-only transfer, e.g. a pitch-corrected 25fps
+    /// conversion): it must be corrected with a tempo stretch, NOT a sample-rate change.
+    pub pitch_preserved: bool,
+    pub fp: FingerprintResult,
+}
+
+/// Tests whether the native-speed landmark matches lie on the straight line implied by a standard
+/// transfer ratio. Landmark hashes are frequency based, so a strong *native* alignment whose offset
+/// grows linearly at exactly 25/23.976 (or similar) can only be a pitch-preserved tempo change:
+/// a straight speed-up would have shifted every frequency and matched nothing at native speed.
+/// Returns the standard ratio when the evidence is convincing.
+fn tempo_only_ratio(fp: &FingerprintResult, slope: f64) -> Option<f64> {
+    let r = 1.0 + slope;
+    let std_ratio = STANDARD_SPEED_RATIOS.iter().copied().min_by(|a, b| {
+        (a - r)
+            .abs()
+            .partial_cmp(&(b - r).abs())
+            .unwrap_or(std::cmp::Ordering::Equal)
+    })?;
+    // The measured slope must sit within 0.4% of a standard ratio: close enough to absorb the
+    // estimator's noise, far tighter than the gap to an unrelated drift (e.g. 2%).
+    if (std_ratio - r).abs() > 0.004 {
+        return None;
+    }
+    // Need real evidence: the same floor of matches `is_strong()` already demands.
+    let n = fp.match_t_ad.len().min(fp.match_t_vid.len());
+    if n < 300 {
+        return None;
+    }
+    // Residual of every matched pair against the straight line offset(t) = c + s*t.
+    let s = std_ratio - 1.0;
+    let residuals: Vec<f64> = (0..n)
+        .map(|i| {
+            let t = fp.match_t_ad[i] as f64;
+            (fp.match_t_vid[i] as f64 - t) - s * t
+        })
+        .collect();
+    let mut sorted = residuals.clone();
+    sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    // The median residual is the line's intercept, robust to stray matches.
+    let centre = sorted[n / 2];
+    // A pair is an inlier when it lies within 1 s of the line.
+    let inliers = residuals
+        .iter()
+        .filter(|x| (**x - centre).abs() <= 1.0)
+        .count();
+    let (t_min, t_max) = fp
+        .match_t_ad
+        .iter()
+        .fold((f64::MAX, f64::MIN), |(lo, hi), &t| {
+            (lo.min(t as f64), hi.max(t as f64))
+        });
+    // Accept only if 70%+ of the matches follow the line AND they cover at least two minutes of
+    // the AD: a stair-step of real scene cuts would scatter far more than that, and a short
+    // stretch cannot distinguish a uniform speed change from a coincidence.
+    if (inliers as f64) / (n as f64) >= 0.7 && (t_max - t_min) >= 120.0 {
+        Some(std_ratio)
+    } else {
+        None
+    }
+}
+
+/// Automatic Acoustic Landmark PAL / Speed Prober (extends ADSync align/speed.py):
 /// Probes native 1.0x first, then standard transfer ratios (`25/23.976`, `25/24`, `23.976/25`, `24/25`),
-/// refines residual slope, and verifies the result is strong and flat.
-/// Returns `(speed_detected, detected_stretch_ratio, match_count, best_fp)`.
-pub fn detect_speed_pal(
-    y_vid: &[f32],
-    y_ad: &[f32],
-    sr: u32,
-) -> (bool, f64, usize, FingerprintResult) {
+/// refines residual slope, and verifies the result is strong and flat. A native alignment that is
+/// strong but drifts at a standard ratio is reported as a pitch-preserved tempo transfer.
+pub fn probe_speed_transfer(y_vid: &[f32], y_ad: &[f32], sr: u32) -> SpeedProbe {
     let ((vid_h, vid_t), (ad_h, ad_t)) = rayon::join(
         || extract_landmarks(y_vid, sr),
         || extract_landmarks(y_ad, sr),
@@ -579,13 +652,21 @@ pub fn detect_speed_pal(
     } else {
         0
     };
+    let native = |fp: FingerprintResult, matches: usize| SpeedProbe {
+        detected: false,
+        ratio: 1.0,
+        matches,
+        pitch_preserved: false,
+        fp,
+    };
 
     if base_quality > 0 {
         let base_slope = fit_residual_speed_slope(&base_fp);
         if base_slope.abs() < 0.003 {
-            return (false, 1.0, base_quality, base_fp);
+            return native(base_fp, base_quality);
         }
-        // Baseline matched strongly but shows a genuine speed ramp (> 0.3%)
+        // Baseline matched strongly but shows a genuine speed ramp (> 0.3%).
+        // Hypothesis A: straight speed change (pitch moved too): confirm by resampling.
         let refined = 1.0 + base_slope;
         let stretched = resample_linear_ratio(y_ad, refined);
         let (st_h, st_t) = extract_landmarks(&stretched, sr);
@@ -597,25 +678,43 @@ pub fn detect_speed_pal(
             (stretched.len() as f64) / (sr as f64),
         );
         let slope_v = fit_residual_speed_slope(&fp_v);
-        if fp_v.is_strong() && slope_v.abs() <= 0.001 {
-            let q = fp_v.spans.iter().map(|s| s.matches).sum();
-            return (true, refined, q, fp_v);
+        let resample_q: usize = fp_v.spans.iter().map(|s| s.matches).sum();
+        let resample_ok = fp_v.is_strong() && slope_v.abs() <= 0.001;
+        // Hypothesis B: tempo-only transfer (pitch untouched): the native matches themselves
+        // already prove it, because they only exist if the frequencies were left alone.
+        let tempo_ratio = tempo_only_ratio(&base_fp, base_slope);
+        // Prefer the tempo-only reading unless the pitch-shifting reading is clearly the better
+        // fit: a straight speed-up (pitch moved too) would leave almost nothing matching at native
+        // speed, so having thousands of native matches is itself the evidence for tempo-only.
+        if let Some(ratio) = tempo_ratio {
+            if !resample_ok || base_quality >= 2 * resample_q {
+                return SpeedProbe {
+                    detected: true,
+                    ratio,
+                    matches: base_quality,
+                    pitch_preserved: true,
+                    fp: base_fp,
+                };
+            }
         }
-        return (false, 1.0, base_quality, base_fp);
+        if resample_ok {
+            return SpeedProbe {
+                detected: true,
+                ratio: refined,
+                matches: resample_q,
+                pitch_preserved: false,
+                fp: fp_v,
+            };
+        }
+        return native(base_fp, base_quality);
     }
 
     // Nothing matched strongly at 1.0x: probe standard PAL / film speed transfer ratios
-    let ratios = [
-        25.0 / 23.976023976, // PAL AD (fast) vs 23.976fps NTSC film video
-        25.0 / 24.0,         // PAL AD (fast) vs 24.000fps cinema video
-        23.976023976 / 25.0, // 23.976fps AD vs 25fps PAL video
-        24.0 / 25.0,         // 24.000fps AD vs 25fps PAL video
-    ];
     let mut best_ratio = 1.0;
     let mut best_quality = 0usize;
     let mut best_fp: Option<FingerprintResult> = None;
 
-    for &ratio in &ratios {
+    for &ratio in &STANDARD_SPEED_RATIOS {
         let stretched = resample_linear_ratio(y_ad, ratio);
         let (st_h, st_t) = extract_landmarks(&stretched, sr);
         let st_dur = (stretched.len() as f64) / (sr as f64);
@@ -649,12 +748,75 @@ pub fn detect_speed_pal(
                 let slope_v = fit_residual_speed_slope(&fp_v);
                 if fp_v.is_strong() && slope_v.abs() <= 0.0015 {
                     let qv = fp_v.spans.iter().map(|s| s.matches).sum();
-                    return (true, refined, qv, fp_v);
+                    return SpeedProbe {
+                        detected: true,
+                        ratio: refined,
+                        matches: qv,
+                        pitch_preserved: false,
+                        fp: fp_v,
+                    };
                 }
             }
-            return (true, best_ratio, best_quality, fp_cand);
+            return SpeedProbe {
+                detected: true,
+                ratio: best_ratio,
+                matches: best_quality,
+                pitch_preserved: false,
+                fp: fp_cand,
+            };
         }
     }
 
-    (false, 1.0, base_quality, base_fp)
+    native(base_fp, base_quality)
+}
+
+#[cfg(test)]
+mod speed_probe_tests {
+    use super::*;
+
+    fn fp_from(offsets: impl Fn(f64) -> f64, n: usize, dur: f64) -> FingerprintResult {
+        let mut fp = FingerprintResult::default();
+        for i in 0..n {
+            let t = dur * (i as f64) / (n as f64);
+            fp.match_t_ad.push(t as f32);
+            fp.match_t_vid.push((t + offsets(t)) as f32);
+        }
+        fp
+    }
+
+    /// Native matches whose offset grows at exactly 25/23.976 are a pitch-preserved transfer.
+    #[test]
+    fn linear_drift_at_a_standard_ratio_is_a_tempo_transfer() {
+        let ratio = 25.0 / 23.976023976;
+        let fp = fp_from(|t| 19.4 + (ratio - 1.0) * t, 2000, 3200.0);
+        assert_eq!(tempo_only_ratio(&fp, ratio - 1.0), Some(ratio));
+        // slightly noisy slope estimate still snaps to the nearest standard ratio
+        assert_eq!(tempo_only_ratio(&fp, ratio - 1.0 + 0.002), Some(ratio));
+    }
+
+    #[test]
+    fn non_standard_drift_is_not_accepted() {
+        let fp = fp_from(|t| 3.0 + 0.02 * t, 2000, 3200.0);
+        assert_eq!(tempo_only_ratio(&fp, 0.02), None);
+    }
+
+    /// A staircase of unrelated offsets (real scene cuts) must not be mistaken for a uniform stretch.
+    #[test]
+    fn scattered_offsets_are_not_a_uniform_stretch() {
+        let fp = fp_from(|t| ((t / 37.0).floor() * 7.3) % 29.0, 2000, 3200.0);
+        assert_eq!(tempo_only_ratio(&fp, 0.04271), None);
+    }
+
+    #[test]
+    fn too_few_or_too_short_evidence_is_rejected() {
+        let ratio = 25.0 / 23.976023976;
+        assert_eq!(
+            tempo_only_ratio(&fp_from(|t| (ratio - 1.0) * t, 100, 3200.0), ratio - 1.0),
+            None
+        );
+        assert_eq!(
+            tempo_only_ratio(&fp_from(|t| (ratio - 1.0) * t, 2000, 60.0), ratio - 1.0),
+            None
+        );
+    }
 }

@@ -14,4 +14,5 @@ pub mod correlation;
 pub mod filters;
 pub mod fingerprint;
 pub mod gap_fill;
+pub mod insertions;
 pub mod warp;

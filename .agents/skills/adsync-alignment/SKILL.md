@@ -37,7 +37,11 @@ Unlike legacy piecewise DTW tools (which chop audio into discrete segments and c
 * `pipeline.rs` MUST pass `-winner_offset` as `offset_hint` into `warp.rs` so the Viterbi search window centers on the true match.
 
 ### C. Never Force PAL From Filename Tags
-* In `PalMode::AutoDetect`, always decode at native `1.0x` first and run `detect_speed_pal`. Only apply PAL slowdown when landmark probing confirms a true ~1.0427x speedup or `--pal` is explicitly requested.
+* In `PalMode::AutoDetect`, always decode at native `1.0x` first and run `probe_speed_transfer`. Only apply PAL slowdown when landmark probing confirms a true ~1.0427x speedup or `--pal` is explicitly requested. A strong native alignment whose offset drifts along a standard ratio is a tempo-only (pitch-preserved) transfer and is corrected with `atempo=1/ratio`, not `asetrate`.
+
+### D. AD-Only Recaps and Outros
+* A "previously on..." recap in the AD matches the earlier scene it recaps. `locate_insertions` (`src/dsp/insertions.rs`) confirms it from the waveform (independent windows on both sides, normalized 10 ms block switch, sample-level refinement); `warp.rs` pins the span to one video instant so it plays nothing. The detection threshold is `max(discontinuity_threshold, 2.0 s)`.
+* Single-offset mode must pad the AD WAV with silence to the video length before gap filling, because the gap filler only writes inside the existing WAV.
 
 ---
 

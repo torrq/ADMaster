@@ -28,8 +28,8 @@ THIRD-PARTY SOFTWARE NOTICES AND ATTRIBUTIONS
    Portions of the non-linear audio alignment pipeline in src/dsp/ (including
    3-band narration speech suppression, STFT acoustic landmark constellation
    probing, second-order Viterbi candidate lattice dynamic programming,
-   monotone Fritsch-Carlson PCHIP cubic spline warping, and silence-nudged cut
-   boundary refinement) are adapted from ADSync by Anilo (JohnnyTheCoder1),
+   monotone Fritsch-Carlson PCHIP cubic spline warping, silence-nudged cut
+   boundary refinement, and AD-only recap (insertion) detection) are adapted from ADSync by Anilo (JohnnyTheCoder1),
    used under the terms of the MIT License:
 
    MIT License

@@ -1,6 +1,6 @@
 # ADMaster -- Pure-Rust Studio & DSP Architecture Guidelines
 
-## 1. Repository Architecture (`v3.0.3`)
+## 1. Repository Architecture (`v3.0.4`)
 
 **ADMaster** is a pure-Rust GPU-accelerated desktop GUI studio (`admaster`) and headless CLI (`admaster-cli`) built with `gpui-fast` (`gpui-kit` / `gpui-component`), `rustfft`, `rayon`, AccessKit + TTS/earcons, and external `ffmpeg` / `ffprobe` / `mkvmerge` subprocesses. Legacy Python sync scripts and DescribeAlign were retired in `v2.0.0`, and `egui` / `eframe` were replaced by `gpui-fast` in `v3.0.0`.
 
@@ -19,9 +19,11 @@
 * **`src/pipeline.rs`**: End-to-end movie & batch orchestration, PAL speed probing, single-offset vs. non-linear warp dispatch, gap filling, ITU-R BS.775 stereo downmixing, EBU R128 Night Mode encoding, MKVMerge multiplexing, and session logging (defaults to source MKV directory).
 * **`src/dsp/filters.rs`**: 4th-order zero-phase Butterworth SOS `filtfilt` 3-band speech suppression (`< 250 Hz` weight 1.0, `250 - 1200 Hz` speech weight 0.2, `> 1200 Hz` weight 0.8).
 * **`src/dsp/fingerprint.rs`**: STFT acoustic landmark constellation hashing with 70th-percentile peak flooring and single-pass `O(n_matches)` bucket histogram matching for automatic 25fps PAL vs. 23.976fps speed probing.
+  * `probe_speed_transfer` (replaces `detect_speed_pal`): native-first speed probe returning `SpeedProbe { detected, ratio, matches, pitch_preserved, fp }`. A strong native alignment whose offset drifts along a standard ratio is reported as a tempo-only (pitch-preserved) transfer.
 * **`src/dsp/correlation.rs`**: 100-anchor parallel cross-correlation using thread-local cached 5-smooth `f32` SIMD FFTs with 2-real-in-1 Hermitian packing and parabolic sub-sample peak interpolation.
 * **`src/dsp/warp.rs`**: Native Rust ADSync non-linear warp engine -- pre-computed 4 kHz 3-band signals, fingerprint-guided tight interior search, second-order Viterbi candidate lattice DP, micro-blip spur filtering, silence-nudged cut boundaries, monotone Fritsch-Carlson PCHIP cubic splines, and 30-second streaming Catmull-Rom cubic rendering (`< 35 MB` peak RAM).
 * **`src/dsp/gap_fill.rs`**: Windowed Reference Master Audio gap splicer (`>= 0.25 s` voids, `-2.0 dB` RMS capped level matching, 50 ms equal-power cosine crossfades, `< 15 MB` RAM).
+* **`src/dsp/insertions.rs`**: AD-only recap (insertion) detector adapted from ADSync v1.42 (`locate_insertions`). Re-correlates independent 2 s windows on both sides of a suspected join (`>= 0.5` score, `>= 1.08x` over any rival peak), locates the switch with normalized 10 ms blocks (0.5 s of evidence on each side), refines it to the sample, and returns `Insertion { ad_start, ad_end, video_time, score }`. `warp.rs` pins each span to one video instant so it renders as nothing.
 
 ### Build-Time Asset Scripts (`scripts/`)
 * `scripts/render_icon.py`: Rasterizes `assets/icon.svg` into `.ico` and `.icns`.
@@ -41,14 +43,17 @@ cargo check --release --locked --no-default-features --bin admaster-cli
 ```
 * **Lockfile Rule**: Whenever bumping `version` in `Cargo.toml` or updating dependencies, run `cargo test --release` first to sync `Cargo.lock`, then commit both `Cargo.toml` and `Cargo.lock` so `--locked` CI builds pass.
 * **Cross-Platform GUI/CLI Rule**: Keep GUI/audio/speech crates (`gpui-kit`, `rfd`, `tts`, `rodio`) strictly behind `#[cfg(feature = "gui")]` so headless `admaster-cli --no-default-features` always compiles cleanly on Windows, Linux, and macOS.
+* **Release Rule**: A version bump touches `Cargo.toml`, `Cargo.lock` (sync with `cargo test --release`), the `assemblyIdentity` version in `build.rs` (`X.Y.Z.0`), the version in the `README.md` and `AGENTS.md` headers, and a new `## [X.Y.Z] - YYYY-MM-DD` section in `CHANGELOG.md`. Pushing tag `vX.Y.Z` runs the release workflow, which fails early unless the tag, the `Cargo.toml` version, and the CHANGELOG section agree, then publishes a DRAFT GitHub Release whose notes are that CHANGELOG section.
 
 ---
 
 ## 3. Critical Alignment, DSP & FFmpeg Invariants
 
 ### 1. Never Force PAL Slowdown From Filename Tags
-* In `PalMode::AutoDetect`, **ALWAYS** decode the AD track at native `1.0x` first and run `detect_speed_pal` (landmark constellation prober).
-* Never assume `[UK]` or shorter total duration implies a 25.0 fps PAL speedup; native-speed UK releases and shorter Theatrical Cuts run at `1.0x` (23.976 fps). Only apply PAL slowdown when `detect_speed_pal` confirms a true ~1.0427x speed ratio or the user explicitly sets `--pal`.
+* In `PalMode::AutoDetect`, **ALWAYS** decode the AD track at native `1.0x` first and run `probe_speed_transfer` (landmark constellation prober).
+* Never assume `[UK]` or shorter total duration implies a 25.0 fps PAL speedup; native-speed UK releases and shorter Theatrical Cuts run at `1.0x` (23.976 fps). Only apply PAL slowdown when `probe_speed_transfer` confirms a true ~1.0427x speed ratio or the user explicitly sets `--pal`.
+
+* If the native `1.0x` alignment is already strong but its residual offset slope sits on a standard ratio (`25/23.976`, `25/24`, or an inverse), the AD is a tempo-only (pitch-preserved) transfer, not a native-speed track: see section 3.3.
 
 ### 2. Offset Sign Convention (`correlation` vs `warp`)
 * `correlation.rs` defines `winner_offset = t_ad - t_vid`:
@@ -57,9 +62,9 @@ cargo check --release --locked --no-default-features --bin admaster-cli
 * `warp.rs` defines lattice offsets as `t_vid - t_ad`, so `pipeline.rs` MUST pass `-winner_offset` as `offset_hint` into `warp.rs`. Inverting this sign causes false cut hallucinations and stalls.
 
 ### 3. Sample-Accurate PAL -> Film Conversion (`asetrate` vs `atempo`)
-* Always use dynamic sample-rate clock restoration rather than `atempo`:
-  `asetrate = input_sr * (23.976023976 / 25.0)`, followed by `aresample=48000`.
-* Always probe the input sample rate first (`48000 Hz -> 46033.966`, `44100 Hz -> 42293.706`). Never hardcode `46033.966`.
+* A PAL speed-up that also moved the pitch (the common case) is restored with dynamic sample-rate clock restoration, never `atempo`. ffmpeg rounds `asetrate` to whole hertz (about 7 ppm, ~50 ms per 2 h at 44.1 kHz), so ALWAYS build the filters through `media::speed_correction_filters`, which expresses `input_sr / stretch` as an exact integer ratio: `asetrate=R,aresample=O,asetrate=<out_sr>` (44.1 kHz PAL -> 48 kHz is exactly `42336 / 48048`).
+* Always probe the input sample rate first. Never hardcode `46033.966` or `42293.706`.
+* **Exception -- pitch-preserved ADs**: when `probe_speed_transfer` reports `pitch_preserved` (native landmarks match strongly while the offset drifts along a standard ratio, so the frequencies were left untouched), correct with `atempo=1/ratio` only. A sample-rate change would drag the narrator about 73 cents flat. The flag is persisted as `pitch_preserved` in `sync_params.json` (`#[serde(default)]`, so older caches read `false`), and the analysis scratch file gets a `_tempo` suffix so it is never mixed up with an `asetrate` decode. Analysis and render MUST use the same correction.
 
 ### 4. Raw Bitstream Seeking & Subprocess Safety
 * **Never repeatedly seek into raw bitstreams** (`.dts`, `.ac3`, `.eac3`, `.thd`, `.dtshd`) with FFmpeg `-ss`. Always pre-decode once to an 8 kHz mono analysis WAV (atomically via `_tmp.wav`) and slice in memory.
@@ -84,6 +89,13 @@ cargo check --release --locked --no-default-features --bin admaster-cli
 mkvextract "movie.mkv" chapters "chapters.xml"
 mkvpropedit "movie.mkv" --chapters "chapters.xml"
 ```
+
+### 8. Gap Filling Only Reaches Existing WAV Frames
+* `fill_master_audio_gaps_windowed` clamps every gap to the length of the AD WAV. In single-offset mode the WAV ends where the AD ends, so an outro the AD never covered lies past the end of the file and would be silently skipped. `pipeline.rs` therefore calls `media::pad_wav_with_silence` (plain RIFF PCM only) to extend the WAV with digital silence up to the video length BEFORE filling, and logs a warning if the layout cannot be extended. Warp mode renders into a full-length buffer and never needed this.
+
+### 9. AD-Only Recaps (Insertions)
+* A recap in the AD correlates with the earlier scene it recaps, which makes the decoded path jump back in video time. `locate_insertions` (`src/dsp/insertions.rs`) confirms such spans from the waveform; `warp.rs` rewrites each as two points pinned to one video instant and skips the midpoint split for that boundary. The detection threshold is `max(discontinuity_threshold, 2.0 s)`.
+* Render spans use an exclusive end of `ceil(vid_end * sr)` so two touching ranges never write the same output sample.
 
 ---
 

@@ -760,6 +760,68 @@ where
     Ok((status, stdout_bytes, stderr_bytes))
 }
 
+/// Best rational approximation `p / q` of `x` with `q <= max_den` (continued fractions).
+fn best_rational(x: f64, max_den: u64) -> (u64, u64) {
+    let (mut h_prev, mut h) = (1_u64, x.floor() as u64);
+    let (mut k_prev, mut k) = (0_u64, 1_u64);
+    let mut frac = x - x.floor();
+    while frac > 1e-12 && ((h as f64) / (k as f64) - x).abs() / x > 1e-11 {
+        let inv = 1.0 / frac;
+        let a = inv.floor() as u64;
+        frac = inv - inv.floor();
+        let (h_next, k_next) = (a * h + h_prev, a * k + k_prev);
+        if k_next > max_den {
+            break;
+        }
+        h_prev = h;
+        h = h_next;
+        k_prev = k;
+        k = k_next;
+    }
+    (h.max(1), k.max(1))
+}
+
+/// Builds the ffmpeg filters that apply a speed/PAL clock correction of `stretch` to audio at
+/// `input_sr` Hz, leaving it labelled `output_sr` Hz. With `pitch_preserved` the correction is a
+/// tempo-only `atempo` instead (for ADs whose pitch was already corrected at the 25fps transfer).
+///
+/// ffmpeg rounds `asetrate` to whole hertz (a 44.1 kHz PAL fix then drifts ~50 ms over two hours)
+/// and `atempo` ignores corrections below ~1e-4, so the exact clock `input_sr / stretch` is
+/// expressed as an integer ratio instead: relabel to `R`, resample to `O` (near `output_sr`), then
+/// relabel to `output_sr`, giving a net speed of exactly `R * output_sr / O`. PAL 25 -> 23.976 at
+/// 44.1 kHz is exactly 126/143. Every decode path must use this so analysis and HQ audio match.
+pub fn speed_correction_filters(
+    input_sr: u32,
+    stretch: f64,
+    output_sr: u32,
+    pitch_preserved: bool,
+) -> Vec<String> {
+    if input_sr == 0 || output_sr == 0 || !stretch.is_finite() || stretch <= 0.0 {
+        return Vec::new(); // invalid request: leave the audio untouched rather than mislabel it
+    }
+    if pitch_preserved {
+        // The AD was sped up WITHOUT changing pitch, so undo the tempo only. Changing the sample
+        // rate here would also drag the narrator's pitch down by the same 4.1%.
+        //
+        // atempo's output length is accurate to roughly 25 ppm (about 80 ms over 53 minutes,
+        // measured). Both the analysis decode and the render go through this same filter, so
+        // they share one timeline; the sync measurement absorbs the residual.
+        let tempo = 1.0 / stretch;
+        if (0.5..=100.0).contains(&tempo) {
+            return vec![format!("atempo={:.9}", tempo)];
+        }
+        return Vec::new();
+    }
+    let exact_clock = (input_sr as f64) / stretch;
+    let (p, q) = best_rational(exact_clock / (output_sr as f64), output_sr as u64);
+    let k = (((output_sr as f64) / (q as f64)).round() as u64).max(1);
+    vec![
+        format!("asetrate={}", p * k),
+        format!("aresample={}", q * k),
+        format!("asetrate={}", output_sr),
+    ]
+}
+
 /// Pre-decodes any audio/video stream to an 8kHz (or 16kHz) mono 16-bit PCM WAV with atomic temp-file replacement.
 /// If `speed_stretch` is `Some(s)` with `|s - 1.0| > 1e-5`, applies sample-accurate clock scaling
 /// `asetrate = input_sr / s` before resampling to `target_sr` (e.g. `s = 25.0 / 23.976023976` for PAL -> film).
@@ -772,6 +834,43 @@ pub fn predecode_to_mono_wav<F>(
     target_sr: u32,
     stream_map: Option<&str>,
     speed_stretch: Option<f64>,
+    input_sr: u32,
+    threads: usize,
+    expected_duration_sec: Option<f64>,
+    cancel_flag: &AtomicBool,
+    on_progress: F,
+) -> Result<PathBuf, String>
+where
+    F: FnMut(f64),
+{
+    predecode_to_mono_wav_ex(
+        ffmpeg_bin,
+        input_path,
+        scratch_dir,
+        label,
+        target_sr,
+        stream_map,
+        speed_stretch,
+        false,
+        input_sr,
+        threads,
+        expected_duration_sec,
+        cancel_flag,
+        on_progress,
+    )
+}
+
+/// Same as [`predecode_to_mono_wav`], with `pitch_preserved` selecting a tempo-only speed correction.
+#[allow(clippy::too_many_arguments)]
+pub fn predecode_to_mono_wav_ex<F>(
+    ffmpeg_bin: &Path,
+    input_path: &Path,
+    scratch_dir: &Path,
+    label: &str,
+    target_sr: u32,
+    stream_map: Option<&str>,
+    speed_stretch: Option<f64>,
+    pitch_preserved: bool,
     input_sr: u32,
     threads: usize,
     expected_duration_sec: Option<f64>,
@@ -804,6 +903,9 @@ where
     if let Some(s) = active_stretch {
         let tag = format!("_spd{:.5}", s).replace('.', "p");
         safe_name.push_str(&tag);
+        if pitch_preserved {
+            safe_name.push_str("_tempo"); // never reuse an asetrate-decoded scratch file
+        }
     }
     let suffix = format!("_mono{}k.wav", target_sr / 1000);
     let out_wav = scratch_dir.join(format!("{}{}", safe_name, suffix));
@@ -822,8 +924,7 @@ where
 
     let mut base_af = vec!["asetpts=PTS-STARTPTS".to_string()];
     if let Some(s) = active_stretch {
-        let target_clock = (input_sr as f64) / s;
-        base_af.push(format!("asetrate={:.6}", target_clock));
+        base_af.extend(speed_correction_filters(input_sr, s, target_sr, pitch_preserved));
     }
     base_af.push(format!("aresample={}", target_sr));
 
@@ -1114,6 +1215,76 @@ pub fn probe_wav_header(path: &Path) -> Result<AudioStreamInfo, String> {
         channels: layout.channels as u32,
         sample_rate: layout.sample_rate,
     })
+}
+
+/// Extends a plain RIFF PCM WAV with digital silence so it lasts at least `target_sec`.
+///
+/// The master-audio gap filler clamps every gap to the length of the AD WAV, so a gap that lies
+/// beyond the end of a short AD (an outro the AD never covered) would silently be skipped. Padding
+/// the file first gives that region something to be written into.
+///
+/// Returns `Ok(true)` when the file was extended and `Ok(false)` when nothing was done (already long
+/// enough, or a layout this routine will not touch: RF64, 8-bit, trailing chunks, unknown sizes).
+pub fn pad_wav_with_silence(path: &Path, target_sec: f64) -> Result<bool, String> {
+    use std::fs::OpenOptions;
+
+    if !target_sec.is_finite() || target_sec <= 0.0 {
+        return Ok(false);
+    }
+    let layout = parse_wav_layout(path)?;
+    if layout.bits_per_sample < 16 || layout.sample_rate == 0 {
+        return Ok(false); // 8-bit PCM silence is not zero
+    }
+    let bytes_per_frame = (layout.channels as u64) * ((layout.bits_per_sample as u64) / 8);
+    let target_frames = (target_sec * layout.sample_rate as f64).ceil() as u64;
+    if bytes_per_frame == 0 || target_frames <= layout.total_frames {
+        return Ok(false);
+    }
+
+    let mut f = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(path)
+        .map_err(|e| format!("Failed to open WAV '{}' for padding: {}", path.display(), e))?;
+    let file_len = f.metadata().map(|m| m.len()).unwrap_or(0);
+    let mut riff = [0u8; 4];
+    f.read_exact(&mut riff).map_err(|e| e.to_string())?;
+    let data_end = layout.data_offset + layout.data_bytes;
+    // Plain RIFF only, with the data chunk last and an honest size field.
+    if &riff != b"RIFF" || file_len > data_end + 1 || layout.data_offset < 8 {
+        return Ok(false);
+    }
+    let mut size_field = [0u8; 4];
+    f.seek(SeekFrom::Start(layout.data_offset - 4))
+        .map_err(|e| e.to_string())?;
+    f.read_exact(&mut size_field).map_err(|e| e.to_string())?;
+    if u32::from_le_bytes(size_field) as u64 != layout.data_bytes {
+        return Ok(false);
+    }
+    let add_bytes = (target_frames - layout.total_frames) * bytes_per_frame;
+    let new_data_bytes = layout.data_bytes + add_bytes;
+    if layout.data_offset + new_data_bytes > 0xFFFF_FFF0 {
+        return Ok(false); // would need RF64
+    }
+
+    f.seek(SeekFrom::Start(data_end))
+        .map_err(|e| e.to_string())?;
+    let zeros = vec![0u8; 1 << 20];
+    let mut remaining = add_bytes;
+    while remaining > 0 {
+        let n = remaining.min(zeros.len() as u64) as usize;
+        f.write_all(&zeros[..n]).map_err(|e| e.to_string())?;
+        remaining -= n as u64;
+    }
+    f.seek(SeekFrom::Start(layout.data_offset - 4))
+        .map_err(|e| e.to_string())?;
+    f.write_all(&(new_data_bytes as u32).to_le_bytes())
+        .map_err(|e| e.to_string())?;
+    f.seek(SeekFrom::Start(4)).map_err(|e| e.to_string())?;
+    f.write_all(&((layout.data_offset + new_data_bytes - 8) as u32).to_le_bytes())
+        .map_err(|e| e.to_string())?;
+    f.flush().map_err(|e| e.to_string())?;
+    Ok(true)
 }
 
 /// Reads a mono (or multi-channel averaged to mono) WAV file into `Vec<f32>` in `[-1.0, 1.0]`
@@ -1423,7 +1594,7 @@ pub fn mux_video_sample(
         "-metadata:s:a:0",
         "title=Audio Description (Synced)",
         "-disposition:a:0",
-        "default",
+        "default+visual_impaired",
     ])
     .arg(out_mkv);
 
@@ -2215,5 +2386,139 @@ fn install_mkvtoolnix_for_os<F: FnMut(String)>(
             set_executable(&wrapper);
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod speed_filter_tests {
+    use super::speed_correction_filters;
+
+    fn net_clock(filters: &[String], out_sr: u32) -> f64 {
+        let n = |f: &str, key: &str| f.trim_start_matches(key).parse::<f64>().unwrap();
+        n(&filters[0], "asetrate=") * (out_sr as f64) / n(&filters[1], "aresample=")
+    }
+
+    #[test]
+    fn pitch_preserved_uses_tempo_only_never_a_rate_change() {
+        let stretch = 25.0 / 23.976023976;
+        let f = speed_correction_filters(44100, stretch, 48000, true);
+        assert_eq!(f.len(), 1);
+        assert!(f[0].starts_with("atempo="), "{f:?}");
+        let tempo: f64 = f[0].trim_start_matches("atempo=").parse().unwrap();
+        assert!((tempo - 23.976023976 / 25.0).abs() < 1e-8);
+        assert!(!f.iter().any(|x| x.contains("asetrate")));
+        assert!(speed_correction_filters(44100, 1.0, 48000, true)[0].starts_with("atempo=1.000"));
+    }
+
+    #[test]
+    fn invalid_requests_leave_audio_untouched() {
+        assert!(speed_correction_filters(0, 1.04, 48000, false).is_empty());
+        assert!(speed_correction_filters(48000, 0.0, 48000, false).is_empty());
+        assert!(speed_correction_filters(48000, f64::NAN, 48000, false).is_empty());
+        assert!(speed_correction_filters(48000, 1.04, 0, false).is_empty());
+    }
+
+    #[test]
+    fn pal_clock_is_exact_for_common_rates() {
+        let stretch = 25.0 / 23.976023976;
+        for (in_sr, out_sr) in [
+            (44100_u32, 48000_u32),
+            (48000, 48000),
+            (44100, 8000),
+            (48000, 8000),
+            (32000, 48000),
+        ] {
+            let f = speed_correction_filters(in_sr, stretch, out_sr, false);
+            assert_eq!(f[2], format!("asetrate={}", out_sr));
+            let exact = (in_sr as f64) / stretch;
+            let rel = (net_clock(&f, out_sr) - exact).abs() / exact;
+            assert!(rel < 1e-8, "{in_sr}->{out_sr}: rel err {rel}");
+        }
+        assert_eq!(
+            speed_correction_filters(44100, stretch, 48000, false),
+            vec![
+                "asetrate=42336".to_string(),
+                "aresample=48048".to_string(),
+                "asetrate=48000".to_string()
+            ]
+        );
+    }
+}
+
+#[cfg(test)]
+mod wav_pad_tests {
+    use super::*;
+
+    fn write_wav(path: &Path, frames: u32, sr: u32, tail_chunk: bool) {
+        let ch = 2u16;
+        let data_bytes = frames * (ch as u32) * 2;
+        let mut b = Vec::new();
+        b.extend_from_slice(b"RIFF");
+        b.extend_from_slice(&(36 + data_bytes + if tail_chunk { 12 } else { 0 }).to_le_bytes());
+        b.extend_from_slice(b"WAVEfmt ");
+        b.extend_from_slice(&16u32.to_le_bytes());
+        b.extend_from_slice(&1u16.to_le_bytes());
+        b.extend_from_slice(&ch.to_le_bytes());
+        b.extend_from_slice(&sr.to_le_bytes());
+        b.extend_from_slice(&(sr * 4).to_le_bytes());
+        b.extend_from_slice(&4u16.to_le_bytes());
+        b.extend_from_slice(&16u16.to_le_bytes());
+        b.extend_from_slice(b"data");
+        b.extend_from_slice(&data_bytes.to_le_bytes());
+        for i in 0..frames {
+            let v = ((i % 200) as i16 - 100) * 100; // non-silent ramp so we can see it is preserved
+            b.extend_from_slice(&v.to_le_bytes());
+            b.extend_from_slice(&v.to_le_bytes());
+        }
+        if tail_chunk {
+            b.extend_from_slice(b"LIST");
+            b.extend_from_slice(&4u32.to_le_bytes());
+            b.extend_from_slice(b"INFO");
+        }
+        std::fs::write(path, b).unwrap();
+    }
+
+    fn tmp(name: &str) -> PathBuf {
+        std::env::temp_dir().join(format!("admaster_{}_{}.wav", name, std::process::id()))
+    }
+
+    #[test]
+    fn pads_with_silence_keeps_audio_and_fixes_headers() {
+        let p = tmp("pad");
+        write_wav(&p, 48_000, 48_000, false); // 1.0 s
+        assert!(pad_wav_with_silence(&p, 2.5).unwrap());
+        let l = parse_wav_layout(&p).unwrap();
+        assert_eq!(l.total_frames, 120_000);
+        let bytes = std::fs::read(&p).unwrap();
+        assert_eq!(bytes.len() as u64, l.data_offset + l.data_bytes);
+        assert_eq!(
+            u32::from_le_bytes(bytes[4..8].try_into().unwrap()) as usize,
+            bytes.len() - 8
+        );
+        let (mono, sr) = read_wav_mono_f32(&p).unwrap();
+        assert_eq!(sr, 48_000);
+        assert!(
+            mono[..48_000].iter().any(|v| v.abs() > 0.01),
+            "original audio must survive"
+        );
+        assert!(
+            mono[48_000..].iter().all(|v| *v == 0.0),
+            "padding must be digital silence"
+        );
+        assert!(
+            !pad_wav_with_silence(&p, 2.0).unwrap(),
+            "already long enough: no-op"
+        );
+        let _ = std::fs::remove_file(&p);
+    }
+
+    #[test]
+    fn refuses_layouts_it_cannot_extend_safely() {
+        let p = tmp("trail");
+        write_wav(&p, 48_000, 48_000, true); // a chunk follows the audio
+        assert!(!pad_wav_with_silence(&p, 5.0).unwrap());
+        assert_eq!(parse_wav_layout(&p).unwrap().total_frames, 48_000);
+        let _ = std::fs::remove_file(&p);
+        assert!(!pad_wav_with_silence(Path::new("/nonexistent/none.wav"), 5.0).is_ok());
     }
 }

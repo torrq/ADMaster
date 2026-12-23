@@ -2,6 +2,28 @@
 
 All notable changes to **ADMaster** are documented in this file.
 
+## [3.0.4] - 2026-12-22
+
+### Fixed
+* **Pitch-Preserved 25 fps ADs Misread as Native Speed (`src/dsp/fingerprint.rs`)**: `detect_speed_pal` is replaced by `probe_speed_transfer`, returning `SpeedProbe { detected, ratio, matches, pitch_preserved, fp }`. An AD sped up from 23.976 to 25 fps with its pitch corrected still matches thousands of landmarks at native `1.0x` (landmark hashes are frequency based), so the old probe never tried the standard ratios, and its slope-refine check re-fingerprinted a pitch-shifting resample (231 matches against a 350 floor) and fell back to native. The warp fit then staircased the 4.27% drift into dozens of phantom cuts and filled phantom "excised scene" voids with reference audio the drifting AD had already played (audible duplicated audio). A strong native alignment whose residual slope is within 0.4% of `25/23.976`, `25/24` or an inverse, with >= 70% of matches within 1 s of the line over >= 120 s, is now reported as a tempo-only transfer. On the reproducing track: 85 cuts / 32 gap fills / 4.4% confidence became one constant offset / 2 gap fills (real intro and outro) / 26% confidence, with alignment error < 20 ms and < 10 ms drift over 55 min.
+* **Tempo-Only Correction Keeps Narrator Pitch (`src/media.rs`, `src/pipeline.rs`)**: A pitch-preserved AD is corrected with `atempo=1/ratio` in both the 8 kHz analysis decode (`predecode_to_mono_wav_ex`) and the 48 kHz render, never `asetrate`, which lowered the narrator by ~73 cents (frequency scale 0.9589). New `pitch_preserved` field on `TrackSyncResult` and in `sync_params.json` (`#[serde(default)]`, older caches read `false`); analysis scratch files get a `_tempo` suffix. Clear `scratch/sync_params.json` once for tracks synced by an older build.
+* **Exact PAL Clock Restoration (`src/media.rs`)**: ffmpeg rounds `asetrate` to whole hertz, so the fractional rates used before were truncated (44.1 kHz: `42293.706` -> `42294`, ~7 ppm, ~50 ms per 2 h). `speed_correction_filters` now emits an exact integer chain `asetrate=R,aresample=O,asetrate=out` found by continued fractions (44.1 kHz PAL -> 48 kHz is `42336 / 48048`), verified sample-exact against ffmpeg for 32, 44.1, 48 and 96 kHz inputs and 8 kHz / 48 kHz outputs, including non-PAL stretches (previous error -52..+76 ms per 2 h). Invalid input (zero rate, NaN or non-positive stretch) now yields no filters instead of a mislabelled stream.
+* **Outro Never Gap-Filled in Single-Offset Mode (`src/media.rs`, `src/pipeline.rs`)**: `fill_master_audio_gaps_windowed` clamps every gap to the AD WAV length, so a gap past the end of a short AD collapsed to zero length and was skipped (the end-of-file branch could never fire). New `pad_wav_with_silence` extends the rendered RIFF PCM WAV with digital silence to the video length before filling and patches the `data` and `RIFF` sizes; layouts it will not touch (RF64, 8-bit, trailing chunks) log a warning instead of failing silently.
+* **Lattice Edge Cases (`src/dsp/warp.rs`)**: The final legal AD window position is analysed (`0..=len - win`; it was dropped), and correlation peaks at the first or last lag now count as peaks.
+* **One-Sample Overlap Between Touching Spans (`src/dsp/warp.rs`)**: Render range end `floor(x) + 1` -> `ceil(x)`, so two touching spans never both write the same output sample.
+* **Preview MKV Disposition (`src/media.rs`)**: The ffmpeg preview mux now sets `default+visual_impaired` (the final mkvmerge output already did).
+
+### Added
+* **AD-Only Recap (Insertion) Detection (`src/dsp/insertions.rs`, `src/dsp/warp.rs`)**: Port of ADSync v1.42 `locate_insertions`. A recap in the AD correlates with the scene it recaps, sending the decoded path back in video time and able to disqualify a real scene. Candidates (offset drop > `max(discontinuity_threshold, 2.0 s)`) are confirmed by re-correlating independent 2 s windows on both sides of the join (score >= 0.5, >= 1.08x over any rival peak outside +/-150 ms, lag search +/-100 ms), locating the switch with normalized 10 ms blocks (50 blocks of evidence each side, 0.3 margin) and refining to the sample above a 0.8 score. Each confirmed span becomes two path points pinned to one video instant (splines split there, midpoint merge skipped), is exposed as `WarpPlan.insertions` (`#[serde(default)]`), and logs `[WARP] AD-only insertion (recap) dropped`.
+* **18 New Unit Tests**: recap detection (rough path offsets in both directions, insufficient evidence, synthetic points, unrelated audio, a 300-case no-panic fuzz, end-to-end spline fit), the tempo-only probe decision, exact filter chains, and WAV padding header integrity.
+
+### Changed
+* **Release Workflow (`.github/workflows/release.yml`)**: The release body is now the matching `CHANGELOG.md` section instead of hardcoded text, and tag builds fail early unless the tag, the `Cargo.toml` version and the CHANGELOG section agree. Releases are still created as drafts.
+* **Documentation**: `README.md`, `AGENTS.md` and both `.agents/skills` files updated. `AGENTS.md` section 3.3 documents `atempo` as the explicit exception for pitch-preserved ADs, adds sections 3.8 (gap fill reaches only existing WAV frames) and 3.9 (recaps), and gains a Release Rule.
+* **Version**: `Cargo.toml`, `Cargo.lock`, the `build.rs` manifest identity (`3.0.4.0`), and the README and AGENTS headers.
+
+---
+
 ## [3.0.3] - 2026-12-09
 
 ### Fixed & Improved
