@@ -56,11 +56,13 @@ Blind Mode is designed from the ground up for screen-reader users, low-vision us
 
 Download the package for your operating system from the [ADMaster Releases page on GitHub](https://github.com/torrq/ADMaster/releases):
 
-* **Windows (64-bit)**: Extract `admaster-windows-x86_64.zip` and run `admaster.exe`.
-* **macOS (Apple Silicon and Intel)**: Extract `admaster-macos-universal.zip` and open `ADMaster.app`.
-* **Linux (64-bit, glibc 2.28 or newer)**: Extract `admaster-linux-x86_64.tar.gz` and run `./admaster`.
+| Operating System | Architecture / Requirement | Direct Download | How to Run |
+| :--- | :--- | :--- | :--- |
+| **Windows** | 64-bit (`x86_64`) | [Download for Windows (.zip)](https://github.com/torrq/ADMaster/releases/latest/download/admaster-windows-x86_64.zip) | Extract the zip and run `admaster.exe` |
+| **macOS** | Universal (Apple Silicon & Intel, macOS 11+) | [Download for macOS (.zip)](https://github.com/torrq/ADMaster/releases/latest/download/admaster-macos-universal.zip) | Extract the zip and open `ADMaster.app` |
+| **Linux** | 64-bit (`x86_64`, glibc 2.28 or newer) | [Download for Linux (.tar.gz)](https://github.com/torrq/ADMaster/releases/latest/download/admaster-linux-x86_64.tar.gz) | Extract the archive and run `./admaster` |
 
-Each download also includes the standalone `admaster-cli` command-line program for scripting and headless automation.
+Each package includes both the desktop app (`admaster`) and the standalone command-line tool (`admaster-cli`). You can also verify file integrity with [SHA256SUMS.txt](https://github.com/torrq/ADMaster/releases/latest/download/SHA256SUMS.txt).
 
 ### Step 2: Set Up FFmpeg and MKVToolNix in One Click
 
@@ -84,6 +86,7 @@ ADMaster uses **FFmpeg** to read and encode audio and **MKVToolNix** to create f
 * **Ready-to-Play MKV Output**: Preserves your movie's original surround audio untouched (even if you do not convert the main audio), keeps director and cast commentary tracks by default, marks AD tracks with the proper Visual Impaired flag, and automatically labels tracks with their detected channel layout and region (for example: `AD, Stereo (US)`, `AD, Stereo (UK)`, `AD, Stereo (US New)`, `AD, Surround 5.1 (US)`, or `AD, Surround 7.1 (UK)`).
 * **Night Mode Audio**: Optionally produces a loudness-balanced Night Mode stereo track so quiet narration is clear while loud action scenes stay comfortable for headphones or late-night viewing.
 * **Flexible Audio Formats**: Choose from `M4A (AAC)`, `WAV`, `W64`, `FLAC`, `MP3`, `AC3`, `EAC3`, and `Opus`, with customizable stereo and surround bitrates and customizable output filename patterns with hover tooltips and monospace previews.
+* **Remembers Your Window Setup**: Opens at a comfortable `1200x900` default size, remembers your window size, monitor position, and maximized state across restarts, and includes a two-click **Reset to Defaults** button in Settings.
 
 ---
 
