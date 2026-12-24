@@ -86,7 +86,6 @@ ADMaster uses **FFmpeg** to read and encode audio and **MKVToolNix** to create f
 * **Ready-to-Play MKV Output**: Preserves your movie's original surround audio untouched (even if you do not convert the main audio), keeps director and cast commentary tracks by default, marks AD tracks with the proper Visual Impaired flag, and automatically labels tracks with their detected channel layout and region (for example: `AD, Stereo (US)`, `AD, Stereo (UK)`, `AD, Stereo (US New)`, `AD, Surround 5.1 (US)`, or `AD, Surround 7.1 (UK)`).
 * **Night Mode Audio**: Optionally produces a loudness-balanced Night Mode stereo track so quiet narration is clear while loud action scenes stay comfortable for headphones or late-night viewing.
 * **Flexible Audio Formats**: Choose from `M4A (AAC)`, `WAV`, `W64`, `FLAC`, `MP3`, `AC3`, `EAC3`, and `Opus`, with customizable stereo and surround bitrates and customizable output filename patterns with hover tooltips and monospace previews.
-* **Remembers Your Window Setup**: Opens at a comfortable `1200x900` default size, remembers your window size, monitor position, and maximized state across restarts, and includes a two-click **Reset to Defaults** button in Settings.
 
 ---
 
